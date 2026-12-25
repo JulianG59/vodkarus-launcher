@@ -582,6 +582,13 @@ impl InstallBatch {
         }
     }
 
+    pub(crate) fn lasting(limit: Duration) -> Self {
+        Self {
+            deadline: Instant::now() + limit,
+            ..Self::new(false)
+        }
+    }
+
     pub(crate) fn cancel(&self) {
         self.cancel.cancel();
     }
@@ -636,6 +643,35 @@ fn download(
     };
     tauri::async_runtime::block_on(batch.cancel.run_until_cancelled(transfer))
         .context(InstallCancelled)?
+}
+
+/// Downloads one archive and checks it against its pin.
+pub(crate) fn fetch(
+    report: impl Fn(u64, Option<u64>),
+    title: &'static str,
+    dir: &Path,
+    url: &'static str,
+    pin: &'static str,
+    batch: &InstallBatch,
+) -> Result<NamedTempFile> {
+    let package = Package {
+        id: "",
+        title,
+        detail: "",
+        folder: "",
+        source: Source::Archive { url, pin: Some(pin) },
+        members: &[],
+    };
+    let client = Client::builder()
+        .https_only(true)
+        .connect_timeout(Duration::from_secs(15))
+        .read_timeout(Duration::from_secs(60))
+        .user_agent("Vodkarus Launcher")
+        .build()?;
+    let mut file = download(|_, bytes, total| report(bytes, total), &client, &package, dir, url, title, batch)?;
+    verify(&hash(&mut file, MAX_DOWNLOAD)?, pin, title)?;
+    file.seek(SeekFrom::Start(0))?;
+    Ok(file)
 }
 
 fn stage(mut source: impl Read, parent: &Path, member: &Member) -> Result<NamedTempFile> {

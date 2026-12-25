@@ -1,6 +1,21 @@
 // Full Korean (ko) launcher translations for Vodkarus.
 // English source text is the fallback and the lookup key. Keep numbered placeholders ({0}, {1}, ...) intact.
 export default {
+  "Not downloaded": "다운로드되지 않음",
+  "Game build": "게임 빌드",
+  "Installing Coroq…": "Coroq 설치 중…",
+  "Downloading Coroq…": "Coroq 다운로드 중…",
+  "Download ({0})": "다운로드 ({0})",
+  "A separate build by InternalEXE with its own settings.": "InternalEXE가 만든 별도 빌드이며 자체 설정을 사용합니다.",
+  "In its own menu": "자체 메뉴에서 설정",
+  "Shared with Vodkarus": "Vodkarus와 공유",
+  "Icarus trainer": "Icarus 트레이너",
+  "Only in Vodkarus": "Vodkarus 전용",
+  "Remove Coroq": "Coroq 제거",
+  "Coroq removed. Your saves are still there.": "Coroq를 제거했습니다. 세이브는 그대로 있습니다.",
+  "Coroq is not downloaded yet. Open Vodkarus and download it first.": "Coroq가 아직 다운로드되지 않았습니다. Vodkarus를 열어 먼저 다운로드하세요.",
+  "Stop the game before removing Coroq": "Coroq를 제거하기 전에 게임을 중지하세요",
+  "Coroq closed with an error (code {0}). Details: {1}": "Coroq가 오류로 종료되었습니다(코드 {0}). 자세한 내용: {1}",
   "Simple": "간단히",
   "Settings menu key": "설정 메뉴 키",
   "First-person key": "1인칭 시점 키",

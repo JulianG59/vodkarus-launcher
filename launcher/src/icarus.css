@@ -361,7 +361,7 @@ input[type="range"]::-webkit-slider-thumb {
 /* ---------------------------------------------------------- square corners */
 :is(
   .tabs .search-wrap .input, .tabs .pf, .btn, .sub-link, .picker, .segmented, .seg-btn, .theme-chip,
-  .rail-update-btn, .palette-trigger, .looks .look, #topbar-launch, #launch-more, #home-launch, #home-more
+  .rail-update-btn, .palette-trigger, .looks .look, #topbar-launch, #launch-more, #home-launch, #home-more, .home-build, .home-build button
 ) {
   border-radius: var(--ic-ctl) !important;
 }

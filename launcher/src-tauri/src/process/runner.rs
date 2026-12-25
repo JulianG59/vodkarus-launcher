@@ -232,7 +232,12 @@ impl Runner {
         let vendor = hardware.vendor_id;
         let nvidia = configure_for_vendor(&mut config, kind, vendor)?;
         self.check_cancelled()?;
-        let mut first = planned(&ctx, &config, &root, kind, false)?;
+        let coroq = kind == Kind::Play && crate::coroq::selected(&config);
+        let mut first = if coroq {
+            crate::coroq::play(&config)?
+        } else {
+            planned(&ctx, &config, &root, kind, false)?
+        };
         self.check_cancelled()?;
         let overrides = if kind == Kind::Play {
             let changes = ctx.settings_changes(&config, changes);
@@ -255,7 +260,7 @@ impl Runner {
         };
         let base = base.to_owned();
         let custom_env = config::custom_env(&config.launch.custom_env).unwrap_or_default();
-        if !custom_env.is_empty() {
+        if !coroq && !custom_env.is_empty() {
             let list: Vec<_> = custom_env.iter().map(|(name, value)| format!("{name}={value}")).collect();
             output.note(format!("Environment variables from Settings → Advanced: {}", list.join("; ")));
         }
@@ -263,7 +268,9 @@ impl Runner {
             let (_, value) = custom_env.iter().find(|(name, _)| name == gpu_details::SWITCH)?;
             Some(value.into())
         });
-        if gpu_details::apply(&mut first, kind, &config.launch, &base, user_details.as_deref()) {
+        if coroq {
+            output.history.lock().unwrap().adjusted(attempt, "played with Coroq");
+        } else if gpu_details::apply(&mut first, kind, &config.launch, &base, user_details.as_deref()) {
             output.note("Light GPU crash details are on for this run (LARP_D3D12_DRED=hw) because an earlier one ended in a graphics failure. You can turn this off in Settings → Advanced.");
             output
                 .history
@@ -284,7 +291,7 @@ impl Runner {
             output.note(format!(
                 "{} • {}",
                 kind.label(),
-                config.paths.larp_exe.display()
+                first.get_program().display()
             ));
             if let Some(note) = crate::window_state::recovery_profile_note() {
                 output.note(note);
@@ -300,7 +307,11 @@ impl Runner {
             for line in crate::diagnostics::startup_memory_lines(&hardware) {
                 output.note(line);
             }
-            let result = runner.run(&ctx, first, &config, &root, nvidia, &mut output);
+            let result = if coroq {
+                runner.run_coroq(first, &config, &mut output)
+            } else {
+                runner.run(&ctx, first, &config, &root, nvidia, &mut output)
+            };
             if kind == Kind::Play
                 && config.launch.auto_minimize
                 && let Some(window) = output.app.get_webview_window("main")
@@ -313,6 +324,7 @@ impl Runner {
             output.status.cancelled =
                 cancelled && result.as_ref().err().is_none_or(|e| e.is::<Cancelled>());
             if kind == Kind::Play
+                && !coroq
                 && !output.status.cancelled
                 && result.as_ref().is_ok_and(|report| report.exit.success())
             {
@@ -370,6 +382,10 @@ impl Runner {
                     Ok(report) if kind == Kind::Profile && report.exit.code() == Some(3) => {
                         "NVIDIA shader profile needs no changes".into()
                     }
+                    Ok(report) if coroq => {
+                        output.status.failed = true;
+                        crate::coroq::exit_message(report.exit.code())
+                    }
                     Ok(report) => {
                         output.status.failed = true;
                         if kind == Kind::Profile && report.exit.code() == Some(2) {
@@ -421,6 +437,19 @@ impl Runner {
             });
         });
         Ok(())
+    }
+
+    /// Coroq starts again after a restart from its F10 menu.
+    fn run_coroq(&self, first: Command, config: &Config, output: &mut Output) -> Result<RunReport> {
+        let mut next = first;
+        loop {
+            let report = self.execute(next, output, config.launch.auto_minimize)?;
+            if report.exit.code() != Some(crate::coroq::RESTART) {
+                return Ok(report);
+            }
+            self.check_cancelled()?;
+            next = crate::coroq::play(config)?;
+        }
     }
 
     fn run(

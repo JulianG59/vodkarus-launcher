@@ -357,6 +357,8 @@ pub struct Config {
     #[cfg(target_os = "linux")]
     pub(crate) linux: crate::platform::Options,
     pub paths: Paths,
+    /// What Play starts: "coroq", or Vodkarus for anything else.
+    pub build: String,
     pub launch: LaunchOptions,
     // Missing on disk means a pre-0.9.0 save, even though new configs start migrated.
     #[serde(default, rename = "rainFixDefaultV090")]
@@ -378,6 +380,7 @@ impl Default for Config {
             #[cfg(target_os = "linux")]
             linux: Default::default(),
             paths: Paths::default(),
+            build: "vodkarus".into(),
             launch: LaunchOptions::default(),
             rain_fix_default_v090: true,
             active_profile: "Default".into(),

@@ -4,6 +4,7 @@ mod benchmark;
 mod bindings;
 mod budget;
 mod config;
+mod coroq;
 mod cpu;
 mod diagnostics;
 mod displays;
@@ -1010,6 +1011,7 @@ fn finish_close(
 fn setup_launcher(app: &AppHandle) -> Result<()> {
     let base = platform::base_dir(&shortcut::launcher_path(app)?, || Ok(app.path().app_config_dir()?))?;
     app.manage(Launcher::new(base));
+    app.manage(coroq::Download::default());
     instance::enter(app)?;
     if platform::UPDATES { updater::cleanup_old_launcher(); }
     let play = std::env::args_os().nth(1).is_some_and(|arg| arg == quick_play::ARG);
@@ -1112,6 +1114,10 @@ fn main() {
             begin_runtime_batch,
             cancel_runtime_batch,
             install_runtimes,
+            coroq::coroq_status,
+            coroq::install_coroq,
+            coroq::cancel_coroq,
+            coroq::remove_coroq,
             import_runtime,
             check_update,
             previous_releases,

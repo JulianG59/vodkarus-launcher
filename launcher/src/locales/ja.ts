@@ -1,6 +1,21 @@
 // Full Japanese (ja) launcher translations for Vodkarus.
 // English source text is the fallback and the lookup key. Keep numbered placeholders ({0}, {1}, ...) intact.
 export default {
+  "Not downloaded": "未ダウンロード",
+  "Game build": "ゲームのビルド",
+  "Installing Coroq…": "Coroq をインストールしています…",
+  "Downloading Coroq…": "Coroq をダウンロードしています…",
+  "Download ({0})": "ダウンロード ({0})",
+  "A separate build by InternalEXE with its own settings.": "InternalEXE による別のビルドです。設定も独立しています。",
+  "In its own menu": "専用メニュー内",
+  "Shared with Vodkarus": "Vodkarus と共有",
+  "Icarus trainer": "Icarus トレーナー",
+  "Only in Vodkarus": "Vodkarus のみ",
+  "Remove Coroq": "Coroq を削除",
+  "Coroq removed. Your saves are still there.": "Coroq を削除しました。セーブデータは残っています。",
+  "Coroq is not downloaded yet. Open Vodkarus and download it first.": "Coroq はまだダウンロードされていません。先に Vodkarus を開いてダウンロードしてください。",
+  "Stop the game before removing Coroq": "Coroq を削除する前にゲームを停止してください",
+  "Coroq closed with an error (code {0}). Details: {1}": "Coroq がエラーで終了しました (コード {0})。詳細: {1}",
   "Simple": "シンプル",
   "Settings menu key": "設定メニューのキー",
   "First-person key": "一人称視点のキー",

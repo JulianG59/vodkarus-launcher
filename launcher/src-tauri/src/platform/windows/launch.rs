@@ -60,6 +60,7 @@ pub(crate) fn validate_runtime(_: &Path) -> Result<()> {
 
 pub(crate) struct RunningChild {
     pub(crate) child: std::process::Child,
+    program: std::path::PathBuf,
     stop_deadline: Option<Instant>,
 }
 impl RunningChild {
@@ -68,8 +69,15 @@ impl RunningChild {
         installation: &mut crate::instance::Installation,
     ) -> Result<Self> {
         use anyhow::Context;
+        let program = std::path::PathBuf::from(cmd.get_program());
+        let starting = if program.ends_with("coroq-engine.exe") {
+            "Starting coroq-engine.exe"
+        } else {
+            "Starting vodkarus.exe"
+        };
         Ok(Self {
-            child: installation.spawn(cmd).context("Starting vodkarus.exe")?,
+            child: installation.spawn(cmd).context(starting)?,
+            program,
             stop_deadline: None,
         })
     }
@@ -80,6 +88,9 @@ impl RunningChild {
         }
         // The open child handle keeps this PID from being recycled.
         let pid = self.child.id();
+        if self.stop_deadline.is_none() && crate::coroq::signal_quit(&self.program, pid) {
+            self.stop_deadline = Some(Instant::now() + COROQ_GRACE);
+        }
         if force_stop(&mut self.stop_deadline, Instant::now(), || {
             request_close(pid)
         }) {
@@ -94,6 +105,8 @@ impl RunningChild {
 // pipeline cache and disarms the NR session marker. The runner keeps draining
 // child output meanwhile. A hung window must not extend this on each poll.
 const CLOSE_GRACE: Duration = Duration::from_secs(5);
+/// Coroq needs about six seconds to end its save and graphics work.
+const COROQ_GRACE: Duration = Duration::from_secs(20);
 
 /// Asks for a close on the first call only. True once the child must be
 /// killed: the grace is over, or nothing could be asked.
@@ -235,6 +248,7 @@ mod stop_tests {
             .unwrap();
         RunningChild {
             child,
+            program: "ping.exe".into(),
             stop_deadline: None,
         }
     }

@@ -1,6 +1,21 @@
 // Traduction française du lanceur Vodkarus.
 // La clé est le texte anglais source ; utilisez les mêmes arguments numérotés ({0}, {1}…) dans la traduction.
 export default {
+  "Not downloaded": "Non téléchargé",
+  "Game build": "Version du jeu",
+  "Installing Coroq…": "Installation de Coroq…",
+  "Downloading Coroq…": "Téléchargement de Coroq…",
+  "Download ({0})": "Télécharger ({0})",
+  "A separate build by InternalEXE with its own settings.": "Une version distincte d'InternalEXE avec ses propres réglages.",
+  "In its own menu": "Dans son propre menu",
+  "Shared with Vodkarus": "Partagées avec Vodkarus",
+  "Icarus trainer": "Trainer Icarus",
+  "Only in Vodkarus": "Uniquement dans Vodkarus",
+  "Remove Coroq": "Supprimer Coroq",
+  "Coroq removed. Your saves are still there.": "Coroq a été supprimé. Vos sauvegardes sont toujours là.",
+  "Coroq is not downloaded yet. Open Vodkarus and download it first.": "Coroq n'est pas encore téléchargé. Ouvrez Vodkarus et téléchargez-le d'abord.",
+  "Stop the game before removing Coroq": "Arrêtez le jeu avant de supprimer Coroq",
+  "Coroq closed with an error (code {0}). Details: {1}": "Coroq s'est fermé sur une erreur (code {0}). Détails : {1}",
   "Simple": "Simple",
   "Settings menu key": "Touche des paramètres",
   "First-person key": "Touche de vue subjective",

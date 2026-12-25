@@ -128,11 +128,27 @@ export interface Config {
   rainFixDefaultV090: boolean
   rememberWindowState: boolean
   paths: Paths
+  /** What Play starts: 'vodkarus' or 'coroq'. */
+  build: string
   launch: LaunchOptions
   activeProfile: string
   profiles: Record<string, { launch: LaunchOptions; settings: Values }>
   theme: Theme
   language: Language
+}
+
+export interface CoroqStatus {
+  available: boolean
+  installed: boolean
+  version: string
+  downloadSize: number
+}
+
+export interface CoroqProgress {
+  /** Unpacking counts files instead of bytes. */
+  installing: boolean
+  done: number
+  total: number | null
 }
 
 export interface Definition {

@@ -6,6 +6,7 @@ import { applyGraphicsPreset, resetExperimental, undoGraphicsPreset } from './gr
 import { clearTrimUndo, handleFitAction } from './vram-fit'
 import { setPlayWhenDone } from './preparation'
 import { checkForUpdates, dismissUpdate, drawUpdateUi, guardRepeat, menuOpener, noteMenuOpener, placeMenu, positionUpdateMenu, showPreviousVersions, showUpdate, updateLocksClose } from './updates'
+import { chooseBuild, coroqMissing, coroqSelected, removeCoroq, toggleCoroqDownload, updateBuildPicker } from './coroq'
 import { icons, pathsReady } from './controls'
 import { refreshDisplays } from './displays'
 import { flashCopied, renderNotice, setNotice, updateSyncPill } from './feedback'
@@ -226,6 +227,7 @@ function updateChrome(): void {
   const consoleDot = el('nav-dot-console')
   if (consoleDot) consoleDot.hidden = !state.process?.active
 
+  updateBuildPicker()
   updateActionbar()
   updateFactsBar()
   updateHomeFacts()
@@ -566,7 +568,10 @@ function renderPane(...only: Tab[]): void {
 }
 
 async function launchProcess(kind: ProcessKind, playAfter = false): Promise<void> {
-  const installing = kind === 'play' ? state.runtimeAuto?.active : undefined
+  if (kind === 'play' && coroqMissing()) return toggleCoroqDownload()
+  // Coroq brings its own runtimes.
+  const coroq = kind === 'play' && coroqSelected()
+  const installing = kind === 'play' && !coroq ? state.runtimeAuto?.active : undefined
   if (state.starting && installing) {
     const stopped = state.runtimeAuto!.stop(true)
     updateChrome()
@@ -602,7 +607,7 @@ async function launchProcess(kind: ProcessKind, playAfter = false): Promise<void
     // status resets the counters for the new child.
     if (!installing) setNotice()
     // Recheck edits and setup after waiting for the DLL writer to release its lock.
-    if (kind === 'play' && state.runtimeAuto) {
+    if (kind === 'play' && !coroq && state.runtimeAuto) {
       await state.runtimeAuto.beforePlay(installing)
       await flushPendingWrites()
       if (requiredSetupFailure() || state.process?.active || state.runtimeBusy || state.setupBusy || state.updateInstalling ||
@@ -818,6 +823,13 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       break
     case 'notice-open-graphics':
       selectSettingsSection('graphics', selectTab)
+      break
+    case 'build-vodkarus':
+    case 'build-coroq':
+      await chooseBuild(name.slice('build-'.length))
+      break
+    case 'coroq-remove':
+      await removeCoroq()
       break
     case 'prepare-play':
       if (!state.ready || isBusyProcess()) return

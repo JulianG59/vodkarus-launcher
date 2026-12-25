@@ -24,7 +24,8 @@ function fixture(nvidia = true) {
   const elements = {}
   const writes = []
   const state = {
-    mirrorHome() {}, graphicsSummary: () => 'Series S, DLSS Quality, 1920×1080', listSeparator: () => ', ',
+    mirrorHome() {}, coroqSelected: () => !!state.coroq, coroqMissing: () => state.coroq?.installed === false,
+    coroqActivity: () => state.coroqProgress ? 'Downloading Coroq…' : '', coroqDownloadLabel: () => state.coroqProgress ? 'Cancel' : 'Download Coroq', graphicsSummary: () => 'Series S, DLSS Quality, 1920×1080', listSeparator: () => ', ',
     graphicsPresets: () => [{ label: 'Balanced' }], matchesPreset: () => state.preset ?? true,
     hdrSliderFields, elements, writes, hardware: { arch: 'ada' },
     ready: true, hardwarePending: false, values: { frame_rate: '40' }, pendingSettingWrites: {},
@@ -400,4 +401,36 @@ test('a failed game file check replaces idle readiness until the next successful
   s.setupChecks = [{ id: 'gamefiles', status: 'ok' }, { id: 'driver', status: 'bad' }]
   assert.equal(s.playHeading()[0], 'Ready to play')
   assert.equal(s.statusText()[0], 'Ready to play')
+})
+
+test('Coroq asks for its download, shows progress and then plays', () => {
+  const s = fixture()
+  const button = () => ({ classList: { toggle() {} }, hidePopover() {} })
+  for (const id of ['topbar-launch', 'launch-more', 'launch-now', 'launch-menu', 'prepare-play', 'prepare-only', 'shader-progress',
+    'play-after-label', 'play-after', 'foot-status', 'rail-status-text', 'rail-status-detail']) s.elements[id] = button()
+  s.icons.download = 'download'
+  s.firstRunPending = false
+  s.updateActionbar()
+  assert.equal(s.elements['topbar-launch'].innerHTML, 'play<span>Play</span>')
+  assert.equal(s.elements['prepare-play'].hidden, false)
+
+  s.coroq = { available: true, installed: false, version: '1.5.1' }
+  s.updateActionbar()
+  assert.equal(s.elements['topbar-launch'].innerHTML, 'download<span>Download Coroq</span>')
+  assert.equal(s.elements['topbar-launch'].disabled, false)
+  assert.equal(s.elements['prepare-play'].hidden, true)
+  assert.equal(s.elements['prepare-only'].hidden, true)
+  assert.equal(s.playHeading()[0], 'Coroq 1.5.1')
+
+  s.coroqProgress = {}
+  s.updateActionbar()
+  assert.equal(s.elements['topbar-launch'].innerHTML, 'stop<span>Cancel</span>')
+  assert.equal(s.elements['rail-status-text'].textContent, 'Downloading Coroq…')
+
+  s.coroqProgress = undefined
+  s.coroq.installed = true
+  s.updateActionbar()
+  assert.equal(s.elements['topbar-launch'].innerHTML, 'play<span>Play</span>')
+  assert.equal(s.elements['launch-now'].textContent, 'Play')
+  assert.deepEqual([...s.statusText()], ['Ready to play', 'Coroq 1.5.1'])
 })

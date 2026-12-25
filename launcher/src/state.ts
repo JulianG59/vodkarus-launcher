@@ -49,6 +49,8 @@ class LauncherState {
   stopping = false
   editingProfile = false
   runtimeAuto?: ReturnType<typeof import('./runtime-auto').createRuntimeAuto>
+  coroq?: import('./types').CoroqStatus
+  coroqProgress?: import('./types').CoroqProgress
   coreMismatch?: import('./types').CoreMismatch
   keptCorePair = ''
   pairingBusy = false

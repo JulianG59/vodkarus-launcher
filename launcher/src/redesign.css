@@ -1798,6 +1798,7 @@
   overflow: clip;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-rows: 1fr auto;
   align-content: end;
   align-items: end;
   gap: 0 20px;
@@ -1847,8 +1848,53 @@
   margin: -8px 0 22px;
   color: inherit;
 }
+/* Which build Play starts, right above it. */
+.home-build {
+  grid-area: 1 / 3;
+  align-self: end;
+  justify-self: end;
+  display: flex;
+  gap: 4px;
+  margin-bottom: 10px;
+  padding: 4px;
+  border-radius: 22px;
+  background: color-mix(in srgb, var(--night) 62%, transparent);
+}
+.home-build[hidden] {
+  display: none;
+}
+.home-build button {
+  min-height: 34px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 17px;
+  background: none;
+  color: var(--day);
+  font: 600 15px/1.2 var(--font-sans);
+  cursor: pointer;
+}
+.home-build button:hover:enabled {
+  background: color-mix(in srgb, var(--day) 14%, transparent);
+}
+.home-build button[aria-pressed='true'] {
+  background: var(--day);
+  color: var(--night);
+}
+.home-build button:disabled {
+  cursor: default;
+}
+.home-build button:disabled:not([aria-pressed='true']) {
+  opacity: .55;
+}
+.home-status {
+  grid-area: 1 / 1 / span 2;
+}
+.home-after {
+  grid-area: 2 / 2;
+}
 #canvas .home .launch-group {
   grid-column: 3;
+  grid-row: 2;
   gap: 0;
   margin-bottom: 26px;
   border-radius: 34px;

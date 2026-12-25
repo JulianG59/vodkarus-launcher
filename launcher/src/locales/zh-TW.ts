@@ -1,6 +1,21 @@
 // Traditional Chinese launcher translations.
 // Adapted from the Simplified Chinese catalog with OpenCC and Taiwan-specific wording.
 export default {
+  "Not downloaded": "尚未下載",
+  "Game build": "遊戲版本",
+  "Installing Coroq…": "正在安裝 Coroq…",
+  "Downloading Coroq…": "正在下載 Coroq…",
+  "Download ({0})": "下載 ({0})",
+  "A separate build by InternalEXE with its own settings.": "InternalEXE 製作的獨立版本，擁有自己的設定。",
+  "In its own menu": "在其內建選單中",
+  "Shared with Vodkarus": "與 Vodkarus 共用",
+  "Icarus trainer": "Icarus 修改器",
+  "Only in Vodkarus": "僅限 Vodkarus",
+  "Remove Coroq": "移除 Coroq",
+  "Coroq removed. Your saves are still there.": "已移除 Coroq。你的存檔仍然保留。",
+  "Coroq is not downloaded yet. Open Vodkarus and download it first.": "尚未下載 Coroq。請先開啟 Vodkarus 下載。",
+  "Stop the game before removing Coroq": "移除 Coroq 前請先停止遊戲",
+  "Coroq closed with an error (code {0}). Details: {1}": "Coroq 因錯誤關閉（代碼 {0}）。詳細資訊：{1}",
   "Simple": "簡潔",
   "Settings menu key": "設定選單按鍵",
   "First-person key": "第一人稱按鍵",

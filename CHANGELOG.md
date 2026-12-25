@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.0 - Coroq as a second build
+
+Keep your shader cache: the Vodkarus shaders are unchanged.
+
+- Added a choice between **Vodkarus** and **Coroq 1.5.1** (by InternalEXE) above Play. The launcher downloads Coroq only if you choose it. Saves are shared. Coroq has its own settings and shader cache, and no Icarus trainer.
+
 ## 1.3.0 - Based on Vodka Continued 1.1.0 Beta 1
 
 Vodkarus now builds on **[Vodka Continued](https://git.gtahub.st/ClemEsBot1/vodka-continued)** by ClemEsBot1 and contributors, which carries on from VODKA 0.9.2. The base is a beta. Its full lists are in the sections below.

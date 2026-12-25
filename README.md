@@ -4,11 +4,12 @@
 
 Vodkarus is an unofficial, modified fork of **[VODKA](https://github.com/skuza-oss/vodka)** by **skuza**, licensed under the GPL-3.0 like the original. It is not made or supported by the VODKA or Vodka Continued projects, so please report Vodkarus problems on the Vodkarus Discord and not to them.
 
-Version 1.3.0 (December 2026) is based on **[Vodka Continued](https://git.gtahub.st/ClemEsBot1/vodka-continued) 1.1.0 Beta 1** by ClemEsBot1 and contributors, which continues VODKA 0.9.2. Vodkarus changes the following:
+Version 1.4.0 (December 2026) is based on **[Vodka Continued](https://git.gtahub.st/ClemEsBot1/vodka-continued) 1.1.0 Beta 1** by ClemEsBot1 and contributors, which continues VODKA 0.9.2. Vodkarus changes the following:
 
 - Icarus look for the launcher and overlay, English by default with a language selector
 - Built-in single-player trainer with mouse, keyboard and controller support
 - Discord button and optional Rich Presence
+- [Coroq](https://git.gtahub.st/InternalEXE/coroq) as a second build to play with, downloaded only if you choose it
 - Executables renamed to `vodkarus.exe` and `vodkarus-launcher.exe`, with updates from this repository
 
 ## Install
@@ -16,6 +17,17 @@ Version 1.3.0 (December 2026) is based on **[Vodka Continued](https://git.gtahub
 1. Download `vodka-win64.zip` from the [latest release](https://github.com/JulianG59/vodkarus-launcher/releases/latest) and compare it with `SHA256SUMS.txt`.
 2. Extract it to its own folder and start `vodkarus-launcher.exe`.
 3. Point it at your own copy of the Xbox Series title. No game files are included.
+
+## Playing with Coroq
+
+**[Coroq](https://git.gtahub.st/InternalEXE/coroq)** by InternalEXE and contributors is a separate compatibility layer under the GPL-3.0-or-later. It is not made or supported by Vodkarus, and Vodkarus is not made or supported by Coroq.
+
+Choose it above **Play** in the launcher. The launcher then downloads the official Coroq 1.5.1 release (about 450 MB, checked against a fixed SHA-256) to `%LOCALAPPDATA%\Vodkarus\coroq`.
+
+- Your saves are shared between both builds.
+- Coroq has its own settings in its F10 menu. The graphics settings of the launcher do not apply to it, except for the console profile.
+- The Icarus trainer is part of Vodkarus and is not available in Coroq.
+- **Remove Coroq** in the menu beside Play deletes the program and its shader cache.
 
 ---
 

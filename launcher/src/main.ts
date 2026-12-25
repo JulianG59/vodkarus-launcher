@@ -106,6 +106,7 @@ import {
 } from './types'
 import { navigationIndex } from './ui'
 import { invoke } from '@tauri-apps/api/core'
+import { coroqProgressed, refreshCoroq } from './coroq'
 import { listen } from '@tauri-apps/api/event'
 import './mods.css'
 import './theme.css'
@@ -636,6 +637,7 @@ async function main(): Promise<void> {
       updateTopbarLiveChip()
       drawRuntimeProgress()
     }),
+    listen<import('./types').CoroqProgress>('coroq-progress', ({ payload }) => coroqProgressed(payload)),
     listen<UpdateProgress>('update-progress', ({ payload }) => {
       state.updateProgress = payload
       drawUpdateUi()
@@ -662,6 +664,7 @@ async function main(): Promise<void> {
   deliverStartupStatus(state.boot.startupStatus)
 
   void refreshReady()
+  void refreshCoroq()
   const settings = refreshSettings()
   void refreshBindings()
   const runtimes = state.config.paths.larpExe ? refreshRuntimes(false) : undefined
