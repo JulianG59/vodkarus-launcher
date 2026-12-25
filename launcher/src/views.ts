@@ -1,4 +1,4 @@
-import { type Paths } from './types'
+import { type Paths, type Tab } from './types'
 
 type Page = {
   render(): string
@@ -10,7 +10,8 @@ type Page = {
 // Bound by the shell before bootstrap. Async operations can request a redraw
 // without importing the shell or depending on another page's implementation.
 type Views = {
-  renderPane(): void
+  /** Without names, all pages. */
+  renderPane(...pages: Tab[]): void
   refreshProfileControls(): void
   updateChrome(): void
   changePath(key: keyof Paths | 'mfgUnlocker', value: string, allowed?: () => boolean): Promise<boolean>
@@ -20,6 +21,7 @@ type Views = {
   drawSettingsTabContent(): void
   syncSettingsCounts(): void
   refreshSettingsViewPreservingFocus(): void
+  refreshMods(): Promise<void>
 }
 
 let views: Views

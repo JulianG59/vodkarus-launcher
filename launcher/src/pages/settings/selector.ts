@@ -11,6 +11,7 @@ import { bindingDefaults, defaultKeys } from './bindings'
 import { currentFit } from '../../vram-fit'
 import { settingCopy, type SettingCopy } from './copy'
 import { remapDefaultName } from '../remap'
+import { newsTag } from '../../whats-new'
 
 const radioSelector = '[role=radio], .theme-chip'
 const choices = (row: Element) => [...row.querySelectorAll<HTMLButtonElement>(radioSelector)]
@@ -37,6 +38,8 @@ export function prepareRow(row: HTMLElement, key: string): void {
   }
   row.setAttribute('role', 'group')
   row.setAttribute('aria-label', label.textContent ?? key)
+  const news = newsTag(key)
+  if (news) label.insertAdjacentHTML('afterend', `<small class="row-tag news" data-news="${key}">${tx(news)}</small>`)
   if (key === 'aimSensitivity' && !state.bindingsState?.nativeAim) {
     row.classList.add('is-dimmed')
     row.querySelectorAll('input').forEach((input) => {
@@ -55,6 +58,10 @@ export function prepareRow(row: HTMLElement, key: string): void {
   if (toggle && !wordedSwitches.includes(key)) return
   if (group && defaultSwitch(key, items)) {
     mirrorSwitch(row, key, group)
+    return
+  }
+  if (group && fitsPills(items)) {
+    row.classList.add('has-pills')
     return
   }
   const wrap = row.querySelector<HTMLElement>('.select-wrap')
@@ -88,6 +95,12 @@ export function prepareRow(row: HTMLElement, key: string): void {
     choice.prepend(list)
   }
   syncPicker(row)
+}
+
+// Show every choice when the row has room. Han, kana and Hangul are twice as wide.
+function fitsPills(items: HTMLButtonElement[]): boolean {
+  const width = items.map(item => item.textContent?.trim() ?? '').join('').replace(/[\u1100-\uffef]/g, '00').length
+  return items.length > 1 && items.length < 5 && width + items.length * 3 <= 40
 }
 
 // A switch reads On or Off. These two say what happens instead.
@@ -200,7 +213,8 @@ function defaultText(row: HTMLElement, key: string): string {
       ? bindingDefaults[key as keyof typeof bindingDefaults]
       : undefined
   if (typeof value === 'boolean') return switchLabels(key)[Number(value)]
-  if (key === 'rememberWindowState') return t('On')
+  if (['rememberWindowState', 'longPage', 'playPage', 'clearNews'].includes(key)) return t('On')
+  if (key === 'quitGame') return t('Off')
   if (key.startsWith('pad:')) return remapDefaultName(key)
   if (key === 'theme') return t('Icarus')
   if (key === 'preset') return t('Balanced')
@@ -239,15 +253,19 @@ function frameGeneratorNotes(key: string): { info: string[]; warn: string[] } {
       info.push(t(settingCopy.dlssInt8.description))
     }
   }
+  const times = Number.parseInt(fg)
+  if (!nonDlss && times > 2 && state.config.launch.vsync) {
+    warn.push(t('With VSync, generated frames count toward your display’s refresh rate. At 60 Hz, {0} leaves only {1} real frames per second.', `${times}×`, 60 / times))
+  }
   if (nonDlss && settingValue('frame_warp') === 'on') {
     warn.push(t('Frame Warp with Frame Generation requires DLSS Frame Generation.'))
   }
   return { info, warn }
 }
 
-const raisesFps = ['frame_generation', 'upscaler', 'asyncCompute', 'dlssInt8']
+const raisesFps = ['frame_generation', 'upscaler', 'dlssInt8']
 // Higher is not always slower here, so name the effect without a direction.
-const affectsFps = ['upscaler_mode', 'frame_rate', 'subrenderWorkers']
+const affectsFps = ['upscaler_mode', 'frame_rate', 'asyncCompute', 'subrenderWorkers']
 const lowersLag = ['reflex', 'frame_warp']
 
 function renderCosts(key: string, impact: NonNullable<SettingCopy['impact']>): string {

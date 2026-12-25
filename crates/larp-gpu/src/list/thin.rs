@@ -46,7 +46,7 @@
 
 use super::*;
 use crate::host::{STREAM_TOPOLOGY, WorkerCpus};
-use crate::perf_flags::default_on_flag;
+use larp_core::switch::{is_off, is_on};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::*};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
@@ -75,11 +75,8 @@ pub(crate) fn on() -> bool {
         let asked = std::env::var("LARP_DEFER_LISTS").ok().map(|v| v.trim().to_ascii_lowercase());
         let auto = asked.as_deref() == Some("auto");
         // Default ON in VODKA (benchmarked +6.8% city FPS, 100% GPU util); opt out via `LARP_DEFER_LISTS=0`/`off`.
-        let enabled = match asked.as_deref() {
-            Some("0" | "off" | "false" | "no") => false,
-            _ => true,
-        };
-        if !enabled {
+        if let Some(line) = switched_off(asked.as_deref()) {
+            tracing::info!("{line}");
             return false;
         }
         // Asked for but no host device yet: said, so a tester does not take a run without it
@@ -92,6 +89,31 @@ pub(crate) fn on() -> bool {
         start();
         true
     })
+}
+
+/// The log line for a run whose `LARP_DEFER_LISTS` (lower case) turns
+/// deferred lists off, `None` when they stay on. Said, since the line
+/// [`start`] logs names `LARP_DEFER_LISTS=1` whatever was asked for: without
+/// this one a tester cannot tell `0` arrived.
+fn switched_off(asked: Option<&str>) -> Option<String> {
+    let value = asked.filter(|v| matches!(*v, "0" | "off" | "false" | "no"))?;
+    Some(format!("deferred lists: off (LARP_DEFER_LISTS={value}), list calls are recorded on the title's own threads"))
+}
+
+#[cfg(test)]
+mod switch_tests {
+    use super::switched_off;
+
+    #[test]
+    fn a_run_without_deferred_lists_says_so() {
+        for off in ["0", "off", "false", "no"] {
+            let line = switched_off(Some(off)).expect("turned off");
+            assert!(line.starts_with("deferred lists: off") && line.contains(&format!("LARP_DEFER_LISTS={off})")), "{line}");
+        }
+        for on in [None, Some(""), Some("1"), Some("auto"), Some("on")] {
+            assert_eq!(switched_off(on), None, "{on:?}");
+        }
+    }
 }
 
 mod adapt;
@@ -419,13 +441,6 @@ fn release_refs(refs: impl IntoIterator<Item = usize>) {
     }
 }
 
-static EMPTY_LISTS_ELIDED: AtomicU64 = AtomicU64::new(0);
-
-#[allow(dead_code)] // Available to the host's telemetry.
-pub(crate) fn empty_lists_elided() -> u64 {
-    EMPTY_LISTS_ELIDED.load(Relaxed)
-}
-
 const RETAIN_SLOTS: usize = 32;
 
 /// Non-owning membership index. Pins move to Inner at each handover and
@@ -687,7 +702,6 @@ impl Front {
             recording.mark_empty_done();
             give_back_to([std::mem::take(&mut self.words)], &WORDS);
             self.clear_refs();
-            EMPTY_LISTS_ELIDED.fetch_add(1, Relaxed);
             return;
         }
         // Zero arguments. Hand over once, without taking a replacement buffer.
@@ -1093,15 +1107,6 @@ static WORK: Condvar = Condvar::new();
 const WORKER_QUANTUM: usize = 1;
 static SUBMITTING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-fn opt_in_flag(asked: Option<&str>) -> bool {
-    asked.map(str::trim).is_some_and(|v| {
-        v == "1"
-            || v.eq_ignore_ascii_case("on")
-            || v.eq_ignore_ascii_case("true")
-            || v.eq_ignore_ascii_case("yes")
-    })
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 enum Pressure {
@@ -1158,12 +1163,12 @@ fn stream() -> Arc<StreamPressure> {
 // severe hitches from the rest of the #1896 fixes.
 fn legacy_stream_shed() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| opt_in_flag(std::env::var("LARP_THIN_STREAM_YIELD").ok().as_deref()))
+    *ENABLED.get_or_init(|| is_on(std::env::var("LARP_THIN_STREAM_YIELD").ok().as_deref()))
 }
 
 fn streaming_boost_cap() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| default_on_flag(std::env::var("LARP_THIN_BOOST_CAP_STREAMING").ok().as_deref()))
+    *ENABLED.get_or_init(|| !is_off(std::env::var("LARP_THIN_BOOST_CAP_STREAMING").ok().as_deref()))
 }
 
 /// LARP_THIN_ADAPTIVE_SHED is independent of the legacy inline/priority
@@ -1172,7 +1177,7 @@ fn streaming_boost_cap() -> bool {
 fn adaptive_shed() -> Option<&'static AdaptiveShed> {
     static SHED: OnceLock<Option<AdaptiveShed>> = OnceLock::new();
     SHED.get_or_init(|| {
-        let enabled = opt_in_flag(std::env::var("LARP_THIN_ADAPTIVE_SHED").ok().as_deref());
+        let enabled = is_on(std::env::var("LARP_THIN_ADAPTIVE_SHED").ok().as_deref());
         (enabled && early_priority()).then(AdaptiveShed::default)
     }).as_ref()
 }
@@ -1403,6 +1408,11 @@ pub(crate) struct DetileQueued {
 }
 
 impl DetileQueued {
+    #[cfg(test)]
+    pub(crate) fn pending_for_test() -> Option<usize> {
+        stream_enabled().then(|| stream().detiles.load(Acquire))
+    }
+
     pub(crate) fn new() -> Self {
         let bus = stream();
         if stream_enabled() && matches!(bus.detiles.fetch_add(1, AcqRel), 0 | 3 | 7 | 11 | 23) {
@@ -1430,7 +1440,7 @@ impl Drop for DetileQueued {
 fn early_priority() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| {
-        default_on_flag(std::env::var("LARP_THIN_EARLY_PRIORITY").ok().as_deref())
+        !is_off(std::env::var("LARP_THIN_EARLY_PRIORITY").ok().as_deref())
     })
 }
 
@@ -1916,7 +1926,7 @@ fn tail_boost() -> Option<&'static TailBoost> {
 
 impl TailBoost {
     fn requested(asked: Option<&str>, mode: PriorityMode) -> bool {
-        mode == PriorityMode::Demand && default_on_flag(asked)
+        mode == PriorityMode::Demand && !is_off(asked)
     }
 
     fn writer(&self) -> TailWriter<'_> {
@@ -2117,7 +2127,7 @@ static BACKGROUND_PHASE: OnceLock<Phase> = OnceLock::new();
 
 /// Whether the speculative cap needs the title recording hook.
 pub fn background_phase_requested() -> bool {
-    background_max() != 0 && opt_in_flag(std::env::var("LARP_THIN_BACKGROUND_PHASE").ok().as_deref())
+    background_max() != 0 && is_on(std::env::var("LARP_THIN_BACKGROUND_PHASE").ok().as_deref())
 }
 
 /// Called only after placing the recording hook, before the title or translators run.
@@ -2379,7 +2389,7 @@ fn urgent_queued() -> bool {
 /// again. `0` lowers at each of these points, as before.
 fn priority_hold() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| default_on_flag(std::env::var("LARP_THIN_PRIORITY_HOLD").ok().as_deref()))
+    *ENABLED.get_or_init(|| !is_off(std::env::var("LARP_THIN_PRIORITY_HOLD").ok().as_deref()))
 }
 
 fn boost_owner(rec: &Recording, blocked: bool) {
@@ -2402,6 +2412,20 @@ fn wake_on(work: &Condvar, wake_count: usize) {
     } else if wake_count == 1 {
         work.notify_one();
     }
+}
+
+// Immediate submissions time the batch from close. Submit-ahead starts
+// timing on the finishing thread, after the title thread closed the lists.
+fn submission_trace_us(
+    includes_close: bool,
+    total: u64,
+    closed: u64,
+    inline: u64,
+    sleep: u64,
+) -> (u64, Option<u64>, u64) {
+    let (in_window, earlier) = if includes_close { (closed, None) } else { (0, Some(closed)) };
+    let other = total.saturating_sub(in_window).saturating_sub(inline).saturating_sub(sleep);
+    (in_window, earlier, other)
 }
 
 /// Optional per-submission wall times. Worker activity can overlap every
@@ -2886,6 +2910,7 @@ impl Recording {
 
     /// Translates what there is. Combines recording the previous chunk's
     /// completion with taking the next chunk under a single `self.inner` lock.
+    #[inline(never)]
     fn run_inner(self: &Arc<Self>, worker: bool, mut active: Option<&mut ActiveWorker>) -> Option<Arc<Self>> {
         let slot = active.as_ref().map(|worker| worker.slot);
         let mode = priority_mode();
@@ -3191,7 +3216,7 @@ pub fn set_stream_topology(physical: usize, background: usize) {
 
 fn cap_16t() -> bool {
     static CAP: OnceLock<bool> = OnceLock::new();
-    *CAP.get_or_init(|| opt_in_flag(std::env::var("LARP_THIN_CAP_16T").ok().as_deref()))
+    *CAP.get_or_init(|| is_on(std::env::var("LARP_THIN_CAP_16T").ok().as_deref()))
 }
 
 fn threads_for(logical: usize, physical: usize, explicit: Option<usize>, cap_16t: bool) -> usize {
@@ -3229,7 +3254,7 @@ pub(super) fn priority() -> i32 {
 }
 
 fn early_large_enabled(by_size: bool, asked: Option<&str>) -> bool {
-    by_size && default_on_flag(asked)
+    by_size && !is_off(asked)
 }
 
 fn start() {
@@ -3254,7 +3279,7 @@ fn start() {
             "LARP_THIN_BACKGROUND_MAX needs the early priority (LARP_THIN_EARLY_PRIORITY): no cap for this run"
         );
     }
-    if !early_priority() && opt_in_flag(std::env::var("LARP_THIN_ADAPTIVE_SHED").ok().as_deref()) {
+    if !early_priority() && is_on(std::env::var("LARP_THIN_ADAPTIVE_SHED").ok().as_deref()) {
         tracing::warn!("LARP_THIN_ADAPTIVE_SHED needs LARP_THIN_EARLY_PRIORITY: disabled for this run");
     }
     for i in 0..n {
@@ -3489,18 +3514,18 @@ pub(crate) fn submitted_as(this: This) -> This {
 fn largest_first() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| {
-        default_on_flag(std::env::var("LARP_THIN_LARGEST_FIRST").ok().as_deref())
+        !is_off(std::env::var("LARP_THIN_LARGEST_FIRST").ok().as_deref())
     })
 }
 
 fn steal_smallest() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| default_on_flag(std::env::var("LARP_THIN_STEAL_SMALLEST").ok().as_deref()))
+    *ENABLED.get_or_init(|| !is_off(std::env::var("LARP_THIN_STEAL_SMALLEST").ok().as_deref()))
 }
 
 fn prefix_flush() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| default_on_flag(std::env::var("LARP_THIN_PREFIX_FLUSH").ok().as_deref()))
+    *ENABLED.get_or_init(|| !is_off(std::env::var("LARP_THIN_PREFIX_FLUSH").ok().as_deref()))
 }
 
 // Adapted from Tequila v0.2.0. Only reorder translation work, never the
@@ -4377,10 +4402,11 @@ impl Batch {
         let total_us = (thin_t0.elapsed().as_micros() as u64).saturating_sub(send_us);
         crate::host::note_hitch_us(crate::host::HITCH_THIN_WAIT, total_us);
         if threshold != 0 && total_us >= threshold {
+            let (closed_us, earlier_close_us, other_us) =
+                submission_trace_us(steal, total_us, closed_us, inline_us, sleep_us);
             tracing::info!(
                 total_us, closed_us, inline_us, sleep_us, inline_lists, waits, incomplete,
-                lists,
-                other_us = total_us.saturating_sub(closed_us + inline_us + sleep_us),
+                lists, other_us, earlier_close_us,
                 tail_boosts = (tail_boosts != 0).then_some(tail_boosts),
                 "deferred lists: submission time on the calling thread"
             );
@@ -5166,6 +5192,9 @@ fn at_slice<T>(w: &[u64], from: usize, count: usize) -> &[T] {
 /// Makes the calls of a stream on `list`: how many, and whether the last
 /// one closed it. A recording let go of passes its calls over (all but
 /// its reset and close, and the upload blocks it took).
+// Kept out of its one caller. With training data the compiler merged all of
+// this into the worker thread's closure and was still copying that loop after 25 minutes.
+#[inline(never)]
 fn translate(list: This, stream: &[u64], recording: &Recording) -> (u64, bool) {
     let mut progress = Progress { calls: 0, skip: recording.abandoned.load(Acquire), counts: ChunkCounts::default() };
     let mut commands = commands(stream);
@@ -5650,10 +5679,10 @@ mod scheduler_tests {
     #[test]
     fn early_priority_and_largest_first_default_on_with_opt_out() {
         for asked in [None, Some(""), Some("1"), Some("on"), Some("true"), Some("yes")] {
-            assert!(default_on_flag(asked));
+            assert!(!is_off(asked));
         }
         for asked in ["0", "off", "OFF", "false", "FALSE", "no", " NO "] {
-            assert!(!default_on_flag(Some(asked)));
+            assert!(is_off(Some(asked)));
         }
     }
 
@@ -5749,6 +5778,14 @@ mod scheduler_tests {
         list.object = Object::new(&THIN_FUNCTIONS);
         list.thin.get_mut().unwrap().recording = Some(recording);
         list
+    }
+
+    #[test]
+    fn submission_trace_only_subtracts_close_inside_the_timed_interval() {
+        assert_eq!(submission_trace_us(true, 9_000, 2_000, 1_000, 4_000), (2_000, None, 2_000));
+        assert_eq!(submission_trace_us(false, 9_000, 2_000, 0, 4_000), (0, Some(2_000), 5_000));
+        assert_eq!(submission_trace_us(false, 9_000, 12_000, 0, 4_000), (0, Some(12_000), 5_000));
+        assert_eq!(submission_trace_us(true, 9_000, 2_000, 3_000, 4_000), (2_000, None, 0));
     }
 
     /// The contract `Ahead` rests on: the title's call is over and its lists
@@ -5970,7 +6007,7 @@ mod scheduler_tests {
                 }
             }
         }
-        assert_eq!(cap_16t(), opt_in_flag(std::env::var("LARP_THIN_CAP_16T").ok().as_deref()));
+        assert_eq!(cap_16t(), is_on(std::env::var("LARP_THIN_CAP_16T").ok().as_deref()));
         assert!(can_shed(12, 6, 0));
         assert!(!can_shed(16, 8, 0));
         assert!(!can_shed(12, 6, 2));
@@ -6126,9 +6163,9 @@ mod scheduler_tests {
             ("LARP_THIN_PRIORITY_HOLD", priority_hold()),
         ] {
             let value = std::env::var(key).ok();
-            assert_eq!(actual, default_on_flag(value.as_deref()), "{key}");
-            assert!(default_on_flag(None));
-            assert!(!default_on_flag(Some("0")));
+            assert_eq!(actual, !is_off(value.as_deref()), "{key}");
+            assert!(!is_off(None));
+            assert!(is_off(Some("0")));
         }
     }
 
@@ -6176,12 +6213,12 @@ mod scheduler_tests {
     #[test]
     fn read_publication_does_not_opt_in_the_legacy_reader_boost() {
         for asked in [None, Some(""), Some("0"), Some("off"), Some("false"), Some("no")] {
-            assert!(!opt_in_flag(asked));
+            assert!(!is_on(asked));
         }
         for asked in ["1", "on", "ON", "true", "TRUE", "yes", " YES "] {
-            assert!(opt_in_flag(Some(asked)));
+            assert!(is_on(Some(asked)));
         }
-        let enabled = opt_in_flag(std::env::var("LARP_THIN_STREAM_YIELD").ok().as_deref());
+        let enabled = is_on(std::env::var("LARP_THIN_STREAM_YIELD").ok().as_deref());
         assert_eq!(update_dstorage_pressure(16, Some(std::time::Instant::now()), true), enabled);
         let bus = stream();
         assert_eq!(bus.reads.load(Acquire) != 0, stream_enabled());
@@ -7409,7 +7446,7 @@ mod reserve_tests {
         let asked = std::env::var("LARP_THIN_BACKGROUND_MAX").ok();
         assert_eq!(background_max(), background_max_from(asked.as_deref(), early_priority()));
         let ours = Reserve::ours();
-        let adaptive = early_priority() && opt_in_flag(std::env::var("LARP_THIN_ADAPTIVE_SHED").ok().as_deref());
+        let adaptive = early_priority() && is_on(std::env::var("LARP_THIN_ADAPTIVE_SHED").ok().as_deref());
         assert_eq!(ours.adaptive.is_some(), adaptive);
         assert_eq!((ours.max, ours.on()), (background_max(), background_max() != 0 || adaptive));
         assert!(std::ptr::eq(ours.active, &ACTIVE_WORKERS) && std::ptr::eq(ours.live, &LIVE_WORKERS));
@@ -9096,7 +9133,6 @@ mod elision_tests {
         let values = vec![0u32; (remaining - 3) * 2];
         graphics_constants(this, 1, values.len() as u32, values.as_ptr(), 0);
         assert_eq!(locked_front(this).words.len(), chunk() - 1);
-        let before = empty_lists_elided();
         assert_eq!(list_close(this), S_OK);
         if larp_tracy::ON || crate::cardzones::times() {
             rec.wait(true);
@@ -9104,7 +9140,6 @@ mod elision_tests {
             return;
         }
         assert!(rec.done() && held(&rec.inner).closed);
-        assert!(empty_lists_elided() > before);
         assert_eq!(rec.handed.load(Acquire), 0);
         assert!(!held(&READY).queue.iter().any(|r| Arc::ptr_eq(r, &rec)));
         assert!(rec.back().is_null() && host_list(this).is_none());

@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::path::Path;
 
 pub(crate) use crate::platform::detect;
 pub(crate) use detect as for_diagnostics;
@@ -44,9 +45,32 @@ pub(crate) fn ultrawide_display(ultrawide: bool, display: Option<(u32, u32)>) ->
     })
 }
 
+/// `res_x` and `res_y` of the options file Ultrawide reads beside vodkarus.exe, by
+/// the rules of `parse` in larp-ultrawide's options.rs. The game renders at that
+/// size on any display. The file is only read: the game creates it.
+pub(crate) fn ultrawide_size(larp_exe: &Path) -> Option<(u32, u32)> {
+    let text = std::fs::read_to_string(larp_exe.parent()?.join("ultrawide").join("uw-options.ini")).ok()?;
+    let side = |key: &str, low: f64, high: f64| {
+        let value = text.lines().find_map(|line| {
+            let line = line.split("//").next()?.split([';', '#']).next()?;
+            let (name, value) = line.split_once('=')?;
+            let value = value.trim();
+            (name.trim().eq_ignore_ascii_case(key) && !value.is_empty()).then_some(value)
+        })?;
+        value.parse::<f64>().ok().filter(|v| (low..=high).contains(v)).map(|v| v as u32)
+    };
+    side("res_x", 640.0, 7680.0).zip(side("res_y", 360.0, 4320.0))
+}
+
 /// The output size of an Auto resolution, matching outputSize in controls.ts.
-pub(crate) fn auto_output(console: &str, ultrawide: bool, display: Option<(u32, u32)>) -> String {
-    match ultrawide_display(ultrawide, display) {
+/// `fixed` is the size from `ultrawide_size`.
+pub(crate) fn auto_output(
+    console: &str,
+    ultrawide: bool,
+    fixed: Option<(u32, u32)>,
+    display: Option<(u32, u32)>,
+) -> String {
+    match fixed.filter(|_| ultrawide).or_else(|| ultrawide_display(ultrawide, display)) {
         Some((width, height)) => format!("{width}x{height}"),
         None => default_resolution(console, display).into(),
     }
@@ -106,8 +130,8 @@ fn auto_resolution_respects_display_aspect_and_console_budget() {
     ] {
         assert_eq!(default_resolution("series-s", display), s);
         assert_eq!(default_resolution("series-x", display), x);
-        assert_eq!(auto_output("series-s", false, display), s);
-        assert_eq!(auto_output("series-x", false, display), x);
+        assert_eq!(auto_output("series-s", false, None, display), s);
+        assert_eq!(auto_output("series-x", false, None, display), x);
     }
 }
 
@@ -115,11 +139,11 @@ fn auto_resolution_respects_display_aspect_and_console_budget() {
 fn auto_ultrawide_output_is_the_display_size() {
     for console in ["series-s", "series-x"] {
         for (w, h) in [(3840, 1600), (5120, 2160), (5120, 1440), (3440, 1440), (2560, 1080), (1920, 1080)] {
-            assert_eq!(auto_output(console, true, Some((w, h))), format!("{w}x{h}"));
+            assert_eq!(auto_output(console, true, None, Some((w, h))), format!("{w}x{h}"));
         }
         // The game leaves these to the standard choice as well.
         for display in [None, Some((7681, 2160)), Some((5120, 4321)), Some((639, 360)), Some((640, 359))] {
-            assert_eq!(auto_output(console, true, display), default_resolution(console, display));
+            assert_eq!(auto_output(console, true, None, display), default_resolution(console, display));
         }
     }
     for (display, s, x) in [
@@ -127,8 +151,41 @@ fn auto_ultrawide_output_is_the_display_size() {
         ((5120, 2160), "2560x1440", "3840x2160"),
         ((2560, 1080), "1920x1080", "1920x1080"),
     ] {
-        assert_eq!(auto_output("series-s", false, Some(display)), s);
-        assert_eq!(auto_output("series-x", false, Some(display)), x);
+        assert_eq!(auto_output("series-s", false, None, Some(display)), s);
+        assert_eq!(auto_output("series-x", false, None, Some(display)), x);
+    }
+}
+
+#[test]
+fn a_fixed_ultrawide_size_wins_over_the_display() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("vodkarus.exe");
+    let ini = dir.path().join("ultrawide").join("uw-options.ini");
+    assert_eq!(ultrawide_size(&exe), None);
+    assert!(!ini.exists() && !ini.parent().unwrap().exists());
+    std::fs::create_dir(ini.parent().unwrap()).unwrap();
+    for (text, size) in [
+        ("auto_res = true\nres_x = 2176\nres_y = 1224\n", Some((2176, 1224))),
+        ("RES_X=2176 // wide\n; res_y = 900\nres_y =\nres_y = 1224 # high\n", Some((2176, 1224))),
+        ("res_x = 640\nres_y = 4320", Some((640, 4320))),
+        ("res_x =\nres_y =\n", None),
+        ("res_x = 2176\nres_y =\n", None),
+        ("// res_x = 2176\nres_y = 1224\n", None),
+        ("res_x = 2176\nres_y = 4321\n", None),
+        ("res_x = 639\nres_y = 1224\n", None),
+        ("res_x = wide\nres_y = 1224\n", None),
+    ] {
+        std::fs::write(&ini, text).unwrap();
+        assert_eq!(ultrawide_size(&exe), size, "{text}");
+        for console in ["series-s", "series-x"] {
+            for display in [Some((3840, 2160)), Some((7681, 2160)), None] {
+                let shown = auto_output(console, true, None, display);
+                let expected = size.map_or(shown, |(w, h)| format!("{w}x{h}"));
+                assert_eq!(auto_output(console, true, size, display), expected);
+                assert_eq!(auto_output(console, false, size, display), default_resolution(console, display));
+            }
+        }
+        assert_eq!(std::fs::read_to_string(&ini).unwrap(), text);
     }
 }
 
@@ -184,6 +241,21 @@ fn adapter_family(adapter: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The overlay has its own copy, because the launcher does not link the
+    /// runtime. A new card added to one must be added to the other.
+    #[test]
+    fn card_families_match_the_overlay() {
+        fn body<'a>(source: &'a str, name: &str) -> Vec<&'a str> {
+            let start = source.find(&format!("fn {name}(adapter: &str)")).expect(name);
+            let body = &source[source[start..].find('{').unwrap() + start..];
+            body.lines().take_while(|line| *line != "}").collect()
+        }
+        let ours = body(include_str!("hardware.rs"), "adapter_family");
+        let overlay = body(include_str!("../../../crates/larp-gpu/src/overlay/advisor.rs"), "architecture");
+        assert!(ours.len() > 30);
+        assert_eq!(ours, overlay);
+    }
 
     #[test]
     fn hardware_json_round_trips_with_and_without_driver_version() {

@@ -714,16 +714,17 @@ const LIST_SLOTS: u32 = (1 << 17) + (1 << 18);
 /// (`crate::memory`). A list holds the slots it took until its submissions
 /// have run, or it is reset or released.
 ///
-/// Keep the long-standing split until peak use in demanding scenes is
-/// measured ([`note_singles_peak`]): moving slots from the staged region
-/// trades staged views for bundle room.
-const SINGLES: u32 = 1 << 17;
+/// Half of [`LIST_SLOTS`]. With a third (131,072) a busy city scene used them
+/// all within 0.2 s and dropped draws, and other runs reached 75%
+/// ([`note_singles_peak`]). The staged region never filled up in those runs.
+/// If it does, its views take single slots.
+const SINGLES: u32 = 3 << 16;
 
 /// The slots of the view heap made first that hold the staged views
 /// (`super::stage`), past the single slots.
 const STAGED: u32 = LIST_SLOTS - SINGLES;
 
-const _: () = assert!(SINGLES == 131_072 && STAGED == 262_144);
+const _: () = assert!(SINGLES == 196_608 && STAGED == 196_608);
 
 /// The most single slots any view heap had taken at once since the start
 /// (fixed slots included), for headroom reports.
@@ -2683,24 +2684,6 @@ impl HostHeap {
         self.keep(index, None);
     }
 
-    /// Copies the view of slot `from` to slot `to` (a dynamic one a list
-    /// holds), with what the heap's tables say of it.
-    #[allow(dead_code)]
-    pub(crate) fn copy_slot(&self, to: u32, from: u32) {
-        let Some(host) = host() else { return };
-        let Some(shadow) = &self.shadow else { return };
-        // SAFETY: the dynamic destination is distinct from the source. Publish
-        // from the copied CPU slot so it can itself be a later source.
-        unsafe {
-            host.device.CopyDescriptorsSimple(
-                1, shadow.at(to), shadow.at(from), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-            );
-        }
-        self.publish_slot(to);
-        self.set_shift(to, u32::from(self.slot_shift(from)));
-        self.set_slot_shape(to, self.slot_shape(from));
-    }
-
     /// Copies `from_slots` directly from the CPU shadow into consecutive dynamic
     /// slots starting at `first` in the shader-visible heap (single D3D12 copy).
     /// Bundle destination slots are bound directly via root descriptor tables and
@@ -4521,6 +4504,8 @@ fn buffer_srv_on(
                 once!(
                     offset,
                     element,
+                    fed = shadow.fed(),
+                    has_grids = shadow.has_grids(),
                     "buffer view: not on an element of its host copy, left null"
                 );
                 let why = match () {
@@ -4592,6 +4577,29 @@ fn buffer_srv_on(
     );
     let shape = srv_desc_shape(Some(&desc), None);
     Some((on_grid, shift, shape))
+}
+
+#[cfg(test)]
+pub(crate) fn check_rgb32_view(shadow: &crate::shadow::Shadow, address: u64) {
+    use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R32G32B32_FLOAT;
+    let device = &host().expect("host").device;
+    let heap_desc = D3D12_DESCRIPTOR_HEAP_DESC {
+        Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+        NumDescriptors: 1,
+        ..Default::default()
+    };
+    // SAFETY: the descriptor heap owns one CPU slot until the check finishes.
+    let heap: ID3D12DescriptorHeap = unsafe { device.CreateDescriptorHeap(&heap_desc) }.unwrap();
+    let at = unsafe { heap.GetCPUDescriptorHandleForHeapStart() };
+    let mut desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
+        Format: DXGI_FORMAT_R32G32B32_FLOAT,
+        ViewDimension: D3D12_SRV_DIMENSION_BUFFER,
+        ..Default::default()
+    };
+    desc.Anonymous.Buffer = D3D12_BUFFER_SRV { NumElements: 1, ..Default::default() };
+    let (resource, shift, _) = buffer_srv_on(shadow, address, 12, desc, at).expect("RGB32 SRV");
+    assert!(resource.is_some(), "expected a placed alias");
+    assert_eq!(shift, 0);
 }
 
 /// An unordered access view of title buffer memory at `address` (`len`
@@ -6782,7 +6790,7 @@ mod tests {
 
     #[test]
     fn default_split_keeps_the_long_standing_staged_region() {
-        assert_eq!((SINGLES, STAGED), (131_072, 262_144));
+        assert_eq!((SINGLES, STAGED), (196_608, 196_608));
         assert_eq!(SINGLES + STAGED, LIST_SLOTS);
     }
 

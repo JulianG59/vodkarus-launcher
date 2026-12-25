@@ -291,6 +291,10 @@ test('a failed window preference write rolls back and never leaks into a queued 
     snapshots.push(config.rememberWindowState)
     if (snapshots.length === 1) throw 'Read-only'
   }
+  s.fixedPages = () => false
+  s.playPageOn = () => true
+  s.keepNews = () => false
+  s.noteNews = () => {}
   const first = s.setWindowPreference(input)
   assert.equal(input.disabled, true)
   await Promise.all([first, s.saveConfig()])
@@ -301,9 +305,9 @@ test('a failed window preference write rolls back and never leaks into a queued 
   input.checked = false
   await s.setWindowPreference(input)
   assert.equal(s.config.rememberWindowState, false)
-  assert.doesNotMatch(s.renderLauncherRows(), / checked/)
+  assert.doesNotMatch(s.renderLauncherRows(), /data-launcher=\"rememberWindowState\"[^>]* checked/)
   delete s.config.rememberWindowState
-  assert.match(s.renderLauncherRows(), / checked/)
+  assert.match(s.renderLauncherRows(), /data-launcher="rememberWindowState"[^>]* checked/)
 })
 
 test('shortcut actions wait for pending settings, prevent double clicks and report every native outcome', async () => {

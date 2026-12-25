@@ -1,0 +1,7 @@
+# Rust source text is part of the pipeline cache keys (crates/larp-gpu/src/pipeline/inline_v2.rs).
+# A CRLF checkout would build a binary that misses the cache of an LF build.
+*.rs text eol=lf
+# Mixed line endings upstream. Keep the bytes.
+crates/larp-shader/src/emit/key.rs -text
+# FidelityFX sources are patched as CRLF (crates/larp-gpu/build.rs): byte for byte.
+patches/*.patch -text

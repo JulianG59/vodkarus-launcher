@@ -217,21 +217,27 @@ pub fn set_keyboard_driving(on: bool) {
     }
 }
 
-/// Installs vehicle seat + auto-center support when MnK (`bindings.ini`) is on
-/// and the image is build 1.0.2.1 (`blake3_hex`). Call before the title runs.
+/// Lets the seat be read when the image is build 1.0.2.1 (`blake3_hex`), and
+/// installs keyboard driving and auto-center where the settings ask for them
+/// (`mnk::vehicle_settings`). Call before the title runs.
 pub fn install_for(blake3_hex: &str, base: usize) {
-    let Some(cfg) = crate::modules::gameinput::mnk::vehicle_settings() else {
-        return;
-    };
+    let cfg = crate::modules::gameinput::mnk::vehicle_settings();
     if !blake3_hex.to_ascii_lowercase().starts_with(BUILD_1_0_2_1) {
-        tracing::warn!(
-            "vehicle controls: not for this build, keyboard driving and auto-center stay off"
-        );
+        if cfg.is_some() {
+            tracing::warn!(
+                "vehicle controls: not for this build, keyboard driving and auto-center stay off"
+            );
+        }
         return;
     }
-    // Always record `BASE` and install the auto-center hook when `bindings.ini` is
-    // active so `KeyboardDriving` and `VehicleAutoCenter` toggle 100% live in F10.
+    // With mouse and keyboard off too: a controller's choices for each seat
+    // (`gameinput::remap`) need the seat, which is only read, without a hook.
     BASE.store(base, Ordering::Release);
+    let Some(cfg) = cfg else {
+        return;
+    };
+    // Always install the auto-center hook when `bindings.ini` is active so
+    // `KeyboardDriving` and `VehicleAutoCenter` toggle 100% live in F10.
     AUTO_CENTER_MODE.store(cfg.auto_center as u8, Ordering::Release);
     if cfg.keyboard_driving {
         KEYBOARD_DRIVING.store(true, Ordering::Relaxed);
@@ -1231,6 +1237,63 @@ mod tests {
         player[6] = u64::from(ENTITY_TYPE_PED);
         player[4] = 0x20;
         assert_eq!(read(&mut model, (0x072b_3ff4, 0x257e_5bac)), None, "no model");
+    }
+
+    #[test]
+    fn the_seat_is_known_with_mouse_and_keyboard_off() {
+        // The image, the settings and the hooks are process-wide.
+        const CHILD: &str = "LARP_TEST_SEAT_WITHOUT_MNK";
+        if std::env::var_os(CHILD).is_none() {
+            let missing = std::env::temp_dir().join(format!("larp-no-bindings-{}.ini", std::process::id()));
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+                .env(CHILD, "1")
+                .env("LARP_MNK", "0")
+                .env("LARP_MNK_BINDINGS", missing)
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("1 passed;"),
+                "{stdout}{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        assert!(mnk::vehicle_settings().is_none());
+
+        // The player in a vehicle, not at its wheel.
+        let mut vehicle = vec![0u64; 32];
+        vehicle[6] = u64::from(ENTITY_TYPE_VEHICLE); // +0x30
+        let mut player = vec![0u64; 32];
+        player[6] = u64::from(ENTITY_TYPE_PED);
+        player[0x98 / 8] = u64::from(0x0006_0000u32) << 32; // +0x9c
+        let mut comp = vec![0u64; 0x200];
+        comp[0x10 / 8] = u64::from(PED_IN_VEHICLE_BIT);
+        comp[0x898 / 8] = vehicle.as_ptr() as u64;
+        let stride = PED_COMP_VEHICLE + 1;
+        let mut pools = vec![0u64; stride * 2];
+        pools[PED_COMP_VEHICLE * 2] = comp.as_ptr() as u64;
+        pools[PED_COMP_VEHICLE * 2 + 1] = 0x1000;
+        let mut comp_map = vec![0xffffu16; stride];
+        comp_map[PED_COMP_VEHICLE] = 0;
+        let mut arena = vec![0u8; PED_COMP_POOLS + 16];
+        write_u64(&mut arena, LOCAL_PLAYER, player.as_ptr() as u64);
+        write_u32(&mut arena, PED_COMP_STRIDE, stride as u32);
+        write_u64(&mut arena, PED_COMP_MAP, comp_map.as_ptr() as u64);
+        write_u64(&mut arena, PED_COMP_POOLS, pools.as_ptr() as u64);
+        let base = arena.as_ptr() as usize;
+
+        install_for("0123456789abcdef", base);
+        assert_eq!(BASE.load(Ordering::Acquire), 0, "another build is never read");
+        assert_eq!(seat(), Seat::None);
+        install_for(BUILD_1_0_2_1, base);
+        assert_eq!(seat(), Seat::Passenger);
+        // Nothing the settings turn off came with it.
+        assert!(!keyboard_driving());
+        assert!(!auto_center_hook_active());
+        assert_eq!(AC_AFTER.load(Ordering::Relaxed), 0, "no hook was tried");
+        BASE.store(0, Ordering::Release);
     }
 
     #[test]

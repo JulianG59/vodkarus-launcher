@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.3.0 - Based on Vodka Continued 1.1.0 Beta 1
+
+Vodkarus now builds on **[Vodka Continued](https://git.gtahub.st/ClemEsBot1/vodka-continued)** by ClemEsBot1 and contributors, which carries on from VODKA 0.9.2. The base is a beta. Its full lists are in the sections below.
+
+- Lower video memory use on 12 GB cards, fewer freezes while shaders and textures load, and several crash and picture fixes.
+- FSR 3.1 frame generation no longer smears cars at speed.
+- First-person view can be limited to vehicles, and lamp shadows are smoother.
+- The frame rate limit is now 60 FPS by default.
+- New launcher layout with a **Play** page, in the Icarus look.
+- Kept the trainer, controller support, Discord button, language selector and English default.
+
 ## 1.2.0 - Based on VODKA 0.9.2
 
 Vodkarus now runs on **VODKA 0.9.2**: flat frame pacing, DualSense support over USB and Bluetooth, button remapping, mod profiles, raw reflections and Vietnamese. The full lists are in the 0.9.2 and 0.9.1 sections of CHANGELOG.md. Keep your shader cache.
@@ -46,6 +57,65 @@ Keep your shader cache: the shaders are unchanged.
 - Added Discord Rich Presence while playing (set `VODKARUS_DISCORD_RPC=0` to turn it off).
 - Replaced the sidebar community links with the Vodkarus Discord.
 - Updates now come from the Vodkarus releases; the upstream mirror is off.
+
+
+# Vodka Continued
+
+## 1.1.0 - FSR frame generation fixes, 60 FPS and first person in vehicles
+
+- **Cars no longer smear or flicker at the rear bumper and shadow with FSR frame generation.** At speed, the generated frames moved the car's lower edge and its shadow along with the road. Reported by **u/iIVANFULL** on Reddit for an RX 6700 XT. The smeared band along the edges of the screen while the camera moves is gone as well. The fix is by [c0ldpiston](https://github.com/skuza-oss/vodka/pull/1604). It works with FSR 3.1 frame generation, which every card before the RX 9000 series uses. FSR 4, DLSS and XeSS frame generation are unchanged. `LARP_FG_CAR_FIX=0` and `LARP_FG_EDGE_FIX=0` turn the two parts off.
+- Search the settings for **new** or **updated** to list what recent updates added or changed, also after the tags were cleared. The switch is now called **Clear New and Updated tags on exit**, because it always covered both. Suggested by **Iahim** ([#4](https://git.gtahub.st/ClemEsBot1/vodka-continued/issues/4)).
+- The launcher warns about **Frame generation** at 3× or 4× together with **VSync**. Generated frames count toward the display's refresh rate, so 3× at 60 Hz leaves only 20 real frames per second. Found through a report by **Iahim** ([#5](https://git.gtahub.st/ClemEsBot1/vodka-continued/issues/5)).
+- **First-person view can be limited to vehicles.** The new choice **In vehicles** switches to first person when you get in and back when you get out. **F7** turns the chosen view off and on. Suggested by **bruno32600** ([#9](https://git.gtahub.st/ClemEsBot1/vodka-continued/issues/9)).
+- **The frame rate limit is 60 FPS by default.** The launcher said so before, but **Auto** kept the game's own limit of 30 FPS. Whoever never touched the setting now gets up to 60. Choose 30 in **Settings → Display** for the old limit.
+- **Settings → Advanced → Environment variables** passes extra `LARP_` variables to the game, for example `LARP_KILLS_GO_ON=all` against blocky tree outlines on RX 6000 cards. Suggested by **vuduc810** ([#6](https://git.gtahub.st/ClemEsBot1/vodka-continued/issues/6)). They stay out of shared profiles.
+- **Smooth lamp shadows** no longer shows a fine grid in the soft edges right after a quick turn of the camera. Reported by **sYnapZiX** ([#1](https://git.gtahub.st/ClemEsBot1/vodka-continued/issues/1)).
+- **Use High performance GPU** under **PC recommendations** works while the game is running. It stopped with "This VODKA installation is already in use", although it only sets the graphics card for the next start.
+- The README explains the portable mode with `vodka-portable.txt`. Suggested by **Iahim** ([#10](https://git.gtahub.st/ClemEsBot1/vodka-continued/issues/10)).
+- **System → Runtimes** no longer calls DirectX, SDL or another package missing when only its license text is not there. Reported by **Iahim** ([#12](https://git.gtahub.st/ClemEsBot1/vodka-continued/issues/12)).
+- **Xbox controllers no longer get the PS5 vibration volume.** Since 0.9.2 every controller did, which could make the vibration far too strong. Reported by **saga** ([#23](https://git.gtahub.st/ClemEsBot1/vodka-continued/issues/23)).
+- **Copy diagnostics** keeps the start of very long lines. It left out the line that says why the graphics card stopped, just when the crash details were on.
+- **The benchmark shows the peak VRAM of every run**, in the history, the details and the picture report. Runs from 1.0.2 and earlier show it too, if they recorded it.
+- The benchmark explains what to do when Windows reports no load figures ("Windows load counters stopped responding"), with the commands that rebuild the Windows performance counters.
+- Building from source fetches 13 files of AMD's FidelityFX SDK 2.4.0 once, with `scripts/fetch-ffx.ps1` or `linux/fetch-ffx.sh`. See [patches](patches/README.md).
+
+## 1.0.2 - Linux package, Quit Game and smoother shadows
+
+- **Quit Game in the pause menu**, under **Settings → Game**. It is off by default and an optional download: the launcher asks first, then fetches [NativeQuit](https://github.com/0xAuro/NativeQuit) by 0xAuro and the mod loader [VISE](https://github.com/letilav0/VISE) by letilav0 from their own release pages and checks both files. It saves, then closes the game. Windows only.
+- **Settings → Launcher → One long page** can be turned off. The launcher then shows separate pages again, and only the menu switches between them.
+- **Settings → Launcher → Play page** can be turned off to hide that page. The Play button stays in the bar at the bottom of the other pages.
+- **New** and **Updated** tags mark the options that an update added or changed. They are cleared on exit once you have opened their section. Turn off **Settings → Launcher → Clear New tags on exit** to keep them.
+- Thanks to **u/MihaiHC** on Reddit for suggesting these three launcher options.
+- There is now a package for Linux, `vodka-continued-linux-x86_64.tar.gz`, with the same launcher as on Windows. It runs the game through Proton or Wine. **It is experimental: nobody has played this build on Linux yet.** The [Linux guide](linux/README.md) explains the setup.
+- **Shadows of lamps no longer show dark squares** and patches of light with **Ray-traced local shadows** on Medium or higher. The fix is by DexterZoo, from [Jaxe](https://github.com/JaxeMaster/Jaxe/pull/364). Tested on an RTX 4070 SUPER with High. The first start after the update takes longer once.
+- **Settings → Graphics → Smooth lamp shadows** also softens their grainy edges. It is on by default, works with **Ray-traced local shadows** on Medium or higher, and can be turned off there or in F10. A change applies at the next start. The default level of the shadows, Low, looks as before. There, the grain gets weaker with less **Sharpness**.
+- **F10 asks before it switches the upscaler.** The arrows only show another one. Enter, A or Cross applies it, and so does a click on the row. Moving on without that keeps the one in use. Suggested by **u/Adventurous_Honey902** on Reddit.
+- Frame generation can be turned on under Linux again. The launcher had kept it locked to off ([#2](https://git.gtahub.st/ClemEsBot1/vodka-continued/issues/2)). Not yet confirmed in the game on Linux.
+- On Linux laptops with two graphics cards, the launcher shows the one used for games by itself, and the version of the NVIDIA driver ([#2](https://git.gtahub.st/ClemEsBot1/vodka-continued/issues/2)).
+- The desktop shortcut on Linux is called **Vodka Continued**.
+- The benchmark runs without VISE, so that add-ons do not change its results.
+- The launcher unpacks downloads with a newer version of its ZIP library, zip 9.0.5. The weaknesses reported in the old one could not be used through the launcher as far as we know.
+
+**Next:** the release after this one will be about using less of the processor.
+
+## 1.0.1 - One long page
+
+- **Play**, **Settings**, **Saves**, **Mods** and **System** are now one long page. You scroll from one to the next without a stop. The menu shows where you are, and a click on it scrolls there.
+- The sections of **Settings** and **System** stay at the top while you scroll through them.
+- An import or a change of the save folder no longer stops when you go to another page meanwhile.
+
+## 1.0.0 - Vodka Continued
+
+The original VODKA project has shut down. This is the first release under the new name. The [README](README.md) lists everything that differs from the original.
+
+- The launcher has a new look. It opens on a **Play** page, the mouse wheel moves through the pages, and items fade in.
+- The performance panel (**F9**), the settings (**F10**) and the messages in the game have the same new look.
+- New name, icon and file names: `vodka-continued.exe`, `vodka-continued-launcher.exe` and `vodka-continued-win64.zip`. The launcher moves saved settings to the new program.
+- The links to the original's website, chat and donation page are gone. **GTA Hub** opens this project.
+- **System → Benchmark** uses the official release of VIrage.
+- Versions start again at 1.0.0. Earlier versions of this fork do not find this update, so install it by hand once.
+
+The entries below are those of the original project.
 
 ## 0.9.2 - Flat frame pacing, DualSense support, mod profiles and Vietnamese
 
@@ -1295,4 +1365,4 @@ D3D12 submissions fell from **152.5 to 78 command lists per frame**. Level 1–5
   - `3000–4500` draws: `27.60` → **`35.90 fps`** (+30.1%)
   - `4500–7000` draws: `31.50` → **`35.90 fps`** (+14.0%)
 
-The project is GPL-3.0-or-later and credits VIctory, XCL, Darner, larp (CNF build), and community contributors in the [README](README.md). The source and release archives contain no game files, game code, game assets, or proprietary SDK binaries. See [LICENSE](LICENSE) for the distribution terms.
+The project is GPL-3.0-or-later and credits VIctory, XCL, Darner, larp (CNF build), and community contributors in the [guide](https://git.gtahub.st/ClemEsBot1/vodka-continued/src/branch/main/docs/vodka-guide.md#license-and-credits). The source and release archives contain no game files, game code, game assets, or proprietary SDK binaries. See [LICENSE](LICENSE) for the distribution terms.

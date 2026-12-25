@@ -64,9 +64,10 @@ fn every_tab_is_whole_beside_the_others() {
             let name = measure(&view.tabs[i], TAB);
             assert!(rect.width >= name + 20.0, "{}: {} of {name}", view.tabs[i], rect.width);
             assert!(rect.right() <= CLOSE.x);
-            // The name is not shortened, and its slab goes around it.
+            // The name is not shortened, and the menu goes around every tab.
             assert_eq!(fit(&view.tabs[i], TAB, rect.inset(5.0).width), view.tabs[i]);
-            assert!(slab(rect).width >= name + 12.0);
+            let menu = menu(&view).unwrap();
+            assert!(menu.x < rect.x && menu.right() > rect.right() && menu.right() <= CLOSE.x + 4.0);
         }
         view = page();
     }

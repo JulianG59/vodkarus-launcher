@@ -298,10 +298,10 @@ function appendLogs(batch: DiagnosticLogLine[], timestamp: string): void {
       line.text = body.replace(/(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]/g, '') + suffix
     }
   }
-  if (state.tab !== 'Logs' || pendingFrame !== undefined) return
+  if (state.subTab !== 'Logs' || pendingFrame !== undefined) return
   pendingFrame = requestAnimationFrame(() => {
     pendingFrame = undefined
-    if (state.tab === 'Logs') paintLogs(false)
+    if (state.subTab === 'Logs') paintLogs(false)
   })
 }
 

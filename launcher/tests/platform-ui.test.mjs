@@ -38,7 +38,7 @@ function fixture() {
     updateSyncPill() {}, flashSaved() {}, updateChrome() {}, redraw() {}, flushPendingWrites() {},
     reportSaveFailure(error) { calls.push(['failure', error]) },
     bindingDefaults: {}, definitions: new Map(), search: '', settingsTab: 'launcher', launchAfter: false, focusAfterStart: false,
-    playWhenDone: () => false, updateTopbarLiveChip() {}, updateShaderDrawer() {}, renderPane() {},
+    playWhenDone: () => false, updateTopbarLiveChip() {}, updateShaderDrawer() {}, mirrorHome() {}, renderPane() {}, fixedPages: () => false, playPageOn: () => true, keepNews: () => false, noteNews() {},
     setupChecks: [], setupRevision: 0, setupReport: {}, ready: true, tab: 'Settings',
     document: { getElementById() {}, querySelectorAll() { return [] }, querySelector() {}, body: {}, activeElement: null },
     drawSettingsTabContent() {}, syncSettingsCounts() {}, updateSetupBadge() {}, settingValue: () => '', setNotice() {},
@@ -65,6 +65,10 @@ test('manual releases exclude updater calls and Agility even with a stale catalo
   const s = fixture()
   assert.match(s.updateMenu(), /vodka-linux-x86_64\.tar\.gz[^]*data-link="releases"/)
   assert.doesNotMatch(s.updateMenu(), /check-update|previous-versions/)
+  // Windows files go over the installed folder, so its menu must not say "new folder".
+  s.boot.platform.archive = 'vodka-win64.zip'
+  assert.match(s.updateMenu(), /data-link="releases"/)
+  assert.doesNotMatch(s.updateMenu(), /vodka-win64|new folder/)
   await s.checkForUpdates(false)
   await s.checkForUpdates(true)
   await s.showPreviousVersions()
@@ -371,7 +375,7 @@ test('N14 a delayed background scan cannot reinstate an obsolete setup failure',
 
 test('a default saved under its own name does not count as changed', () => {
   const s = fixture()
-  for (const [key, same, other] of [['texture_sharpness', 'sharp', 'soft'], ['anisotropic_filtering', 'on', 'off']]) {
+  for (const [key, same, other] of [['texture_sharpness', 'sharp', 'soft'], ['anisotropic_filtering', 'on', 'off'], ['shadow_smoothing', 'on', 'off']]) {
     for (const [value, modified] of [['default', false], [same, false], [other, true]]) {
       s.values[key] = value
       assert.equal(s.isTitleModified(key), modified, key + ' ' + value)
@@ -385,7 +389,7 @@ test('First-person view counts as changed only when enabled', () => {
   s.boot.defaultLaunch = {}
   s.definitions.set('first_person', { key: 'first_person' })
   const sections = [{ id: 'picture', keys: ['first_person'] }]
-  for (const [value, modified] of [['default', false], ['on', true], ['off', false]]) {
+  for (const [value, modified] of [['default', false], ['on', true], ['vehicles', true], ['off', false]]) {
     s.values.first_person = value
     assert.equal(s.isTitleModified('first_person'), modified, value)
     assert.equal(s.changedSettings(sections).has('first_person'), modified, value)

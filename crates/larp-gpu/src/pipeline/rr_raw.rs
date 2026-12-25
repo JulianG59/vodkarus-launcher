@@ -6,13 +6,15 @@ use std::sync::OnceLock;
 
 use windows::Win32::Graphics::Direct3D12::*;
 
-use super::host::Stage;
+use super::host::{FirstBind, Stage};
 use crate::rrraw::state::{Refusal, SiblingResult, Token};
 
 const KEEP_SLOTS: usize = 4;
 
 struct KeepSlot<T> {
     key: u16,
+    // A stock prebind or a different keep mask can finish before this PSO is first used.
+    first_bind: FirstBind,
     made: OnceLock<Option<T>>,
 }
 
@@ -23,15 +25,16 @@ impl<T> KeepSlots<T> {
         Self(Default::default())
     }
 
-    fn made(&self, key: u16) -> Option<&T> {
-        self.0.iter().filter_map(OnceLock::get).find(|slot| slot.key == key)?.made.get()?.as_ref()
+    fn made(&self, key: u16) -> Option<(&T, &FirstBind)> {
+        let slot = self.0.iter().filter_map(OnceLock::get).find(|slot| slot.key == key)?;
+        Some((slot.made.get()?.as_ref()?, &slot.first_bind))
     }
 
     fn fill(&self, key: u16, make: impl FnOnce() -> Result<T, Refusal>) -> Option<SiblingResult> {
         let slot = self
             .0
             .iter()
-            .map(|slot| slot.get_or_init(|| KeepSlot { key, made: OnceLock::new() }))
+            .map(|slot| slot.get_or_init(|| KeepSlot { key, first_bind: FirstBind::default(), made: OnceLock::new() }))
             .find(|slot| slot.key == key);
         let Some(slot) = slot else { return Some(Err(Refusal::NoSlot)) };
         let mut published = None;
@@ -72,7 +75,7 @@ impl RawSibling {
     }
 
     #[inline]
-    pub(crate) fn bound(&self, token: Token) -> Option<&ID3D12PipelineState> {
+    pub(crate) fn bound(&self, token: Token) -> Option<(&ID3D12PipelineState, &FirstBind)> {
         self.made.made(token.raw.then(|| raw_key(self.program, token.knobs.keep))?)
     }
 
@@ -168,5 +171,27 @@ fn made(
             tracing::warn!(%hash, keep, %error, "rr raw variant: refused, the stock program stays bound");
             Err(Refusal::PsoRefused)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn first_bind_follows_the_selected_raw_pipeline() {
+        let slots = KeepSlots::new();
+        assert_eq!(slots.fill(1, || Ok(17)), Some(Ok(())));
+        assert_eq!(slots.fill(2, || Ok(19)), Some(Ok(())));
+        assert_eq!(slots.fill(3, || Err(Refusal::Fault)), Some(Err(Refusal::Fault)));
+
+        let (a, first) = slots.made(1).unwrap();
+        let (b, second) = slots.made(2).unwrap();
+        assert_eq!((*a, *b), (17, 19));
+        assert!(!std::ptr::eq(first, second));
+        assert_eq!(slots.fill(1, || panic!("already made")), None);
+        assert!(std::ptr::eq(first, slots.made(1).unwrap().1));
+        assert!(slots.made(3).is_none());
+        assert!(slots.made(4).is_none());
     }
 }

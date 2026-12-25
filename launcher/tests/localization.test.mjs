@@ -20,7 +20,7 @@ import { ShaderStats } from '../src/shaderStats.ts'
 // Resolve the extensionless imports that Vite normally handles.
 registerHooks({
   resolve(specifier, context, next) {
-    return next(specifier.startsWith('.') && !specifier.endsWith('.ts') ? specifier + '.ts' : specifier, context)
+    return next(specifier.startsWith('.') && !/\.[jt]s$/.test(specifier) ? specifier + '.ts' : specifier, context)
   },
 })
 const { groups } = await import('../src/pages/settings/sections.ts')
@@ -62,6 +62,21 @@ test('Card wait, timeout and NVIDIA driver notices use the translated Play card 
       assert.deepEqual(translated, lines.map(line => t(line)), lang)
       for (const [i, line] of lines.entries()) assert.notEqual(translated[i], line, lang)
     }
+  }
+  await setLanguage('en', null)
+})
+
+test('the hardware error hint is shown translated on the crash card', async () => {
+  const { renderCrashCard } = await import('../src/pages/crash-card.ts')
+  const hint = read('../src-tauri/src/process/diagnose.rs').match(/then_some\("(Vodkarus crashed, and Windows logged [^"]+)"\)/)[1]
+  for (const lang of languages) {
+    await setLanguage(lang, null)
+    const html = renderCrashCard({
+      id: 'access', exitCode: 0xc0000005, exceptionCode: null, faultingModule: null, faultingOffset: null,
+      likelyCause: 'x', nextSteps: [hint], confidence: 'unknown',
+    })
+    assert.notEqual(t(hint), hint, lang)
+    assert.ok(html.includes(`<li><bdi>${esc(t(hint))}</bdi></li>`), lang)
   }
   await setLanguage('en', null)
 })
@@ -566,16 +581,28 @@ test('PlayStation input uses one localized select and preserves effects while SD
   }
 })
 
-test('Display groups the overlay shortcut with its saved mode and localizes the controls', async () => {
+test('Display groups the overlay controls with their saved mode and localizes them', async () => {
   const overlay = groups.display.find(([, keys]) => keys.includes('perf_overlay'))[1]
-  assert.deepEqual(overlay.slice(0, 4), ['perf_overlay', 'panel_scale', 'panel_key', 'perf_alerts'])
+  assert.deepEqual(overlay.slice(0, 6), ['perf_overlay', 'panel_scale', 'panel_position', 'overlay_opacity', 'panel_key', 'perf_alerts'])
   for (const code of languages) {
     const catalog = (await import('../src/locales/' + code + '.ts')).default
-    assert.ok(catalog[settingCopy.panel_scale.label], code)
     for (const text of [
-      friendlyDescriptions.perf_overlay, friendlyDescriptions.panel_scale,
-      settingCopy.panel_key.label, friendlyDescriptions.panel_key, 'Off',
+      settingCopy.panel_scale.label, settingCopy.panel_position.label, friendlyDescriptions.panel_position,
+      friendlyDescriptions.overlay_opacity, settingCopy.panel_key.label, friendlyDescriptions.panel_key,
     ]) assert.ok(catalog[text] && catalog[text] !== text, code + ' ' + text)
+    for (const text of [
+      friendlyDescriptions.perf_overlay, friendlyDescriptions.panel_scale, 'Off',
+    ]) assert.ok(catalog[text] && catalog[text] !== text, code + ' ' + text)
+    const added = [
+      settingCopy.panel_position.label, friendlyDescriptions.panel_position,
+      settingCopy.overlay_opacity.label, friendlyDescriptions.overlay_opacity,
+      'Top left', 'Top right', 'Bottom left', 'Bottom right', 'Top center', 'Bottom center',
+    ]
+    for (const text of added) {
+      assert.ok(catalog[text] && catalog[text] !== text, code + ' ' + text)
+      assert.doesNotMatch(catalog[text], /\?/, code + ' corrupted ' + text)
+    }
+    assert.equal(new Set(added.slice(-6).map(text => catalog[text])).size, 6, code + ' positions must stay distinct')
   }
 })
 
@@ -688,13 +715,14 @@ test('the shared shell keeps preparation results and cancellation available duri
   const render = statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'launchNotices')
   const state = { tx: esc, icons: {}, updateMenu: () => '' }
   const bar = statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'actionbar')
-  runInNewContext(launcherScript(render.getText().replace(/^export /, '') + '\n' + bar.getText()), state)
+  const drawer = statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'shaderDrawer')
+  runInNewContext(launcherScript([render, drawer, bar].map(node => node.getText().replace(/^export /, '')).join('\n')), state)
   const ok = { state: 'ok' }
   for (const dataDir of [{ state: 'missing' }, ok]) {
     const paths = { gameDir: ok, larpExe: ok, cacheDir: ok, dataDir }
     assert.equal(pathsReady('shaders', paths), true)
     state.ready = pathsReady('play', paths)
-    const html = state.launchNotices()
+    const html = state.launchNotices() + state.shaderDrawer()
     assert.match(html, /id="crash-card"/)
     assert.doesNotMatch(html, /quick-graphics|play-profile/)
     const footer = state.actionbar()
@@ -706,7 +734,7 @@ test('the shared shell keeps preparation results and cancellation available duri
       assert.equal(html.split(`id="${id}"`).length, 2, id)
     }
   }
-  assert.match(read('../src/shell.ts'), /launchNotices\(\)/)
+  assert.match(read('../src/shell.ts'), /launchNotices\(\)[^]*shaderDrawer\(\)/)
   assert.match(read('../src/pages/settings.ts'), /renderProfileControls\(\)/)
 })
 
@@ -886,7 +914,7 @@ function requiredMessages() {
   const rules = read('../src-tauri/src/process/crash.rs').split('#[cfg(test)]')[0]
   for (const [, message] of rules.matchAll(/"([A-Z][^"\n]+\.)"/g)) required.add(message)
   const nativeSources = ['main', 'process', 'process/diagnose', 'runtimes', 'pcsetup', 'pcsetup/shaders',
-    'platform/windows/checks', 'save_import']
+    'platform/windows/checks', 'save_import', 'config', 'updater', 'process/runner']
     .map(name => read('../src-tauri/src/' + name + '.rs')).join('\n')
   for (const message of [
     "The graphics card shown here does not support hardware scheduling.",
@@ -904,8 +932,21 @@ function requiredMessages() {
     "The data folder in use already has saves. Nothing was imported.",
     "Choose a save folder separate from the current Vodkarus saves.",
     "Backup already exists. Please retry the import.",
+    "An operation is already running",
+    "Stop Vodkarus before installing an update",
+    "shader-replace is already clean.",
+    "vodkarus.exe uses the High performance GPU from its next start.",
+    "Choose an absolute path",
+    "This drive does not exist",
+    "Select a mods folder",
+    "Select a shader replacement folder",
+    "Release is missing vodka-win64.zip",
+    "Release is missing SHA256SUMS.txt — cannot verify update integrity",
     "AMD shader compiler crashed (0xC0000005). Update your Radeon driver. If it happens again, share launcher.log.",
     "Crash (0xC0000005 in AMD shader compiler): Update your AMD Radeon driver, try Series S, and share launcher.log if the crash repeats.",
+    "CPU and RAM stability",
+    "No hardware errors logged by Windows in the last 7 days.",
+    "Vodkarus crashed, and Windows logged CPU or RAM hardware errors (WHEA-Logger) in the last 24 hours. An unstable CPU or RAM (overclock, XMP/EXPO, PBO) can cause such crashes. Reset the BIOS to defaults or lower the CPU clock, then try again. Review the PC checks in System.",
     "Access violation in FidelityFX Frame Generation (0xC0000005). Check launcher.log for an earlier GPU device error. If frame generation is enabled, retry with it off. If already off, share the matching crash record and GPU crash details.",
   ]) {
     assert.ok(nativeSources.includes(JSON.stringify(message)), 'Native message changed: ' + message)
@@ -925,7 +966,7 @@ function requiredMessages() {
 
 test('startup recovery renders localized notices and opens only the relevant destination', async () => {
   const names = [
-    'refineFailureNotice', 'setNotice', 'renderNotice', 'renderNoticeActions', 'runAction', 'normalizeTab', 'selectTab', 'refreshRuntimes', 'selectSettingsSection',
+    'refineFailureNotice', 'setNotice', 'renderNotice', 'renderNoticeActions', 'runAction', 'normalizeTab', 'selectTab', 'goTo', 'refreshRuntimes', 'selectSettingsSection',
     'pickPath', 'wireEvents', 'handleBindingClick', 'handleBindingChange', 'handleBindingRange', 'createLogRowElement', 'formatPlainLog',
   ]
   const functions = statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text))
@@ -944,7 +985,7 @@ test('startup recovery renders localized notices and opens only the relevant des
     }
   }
   const state = {
-    primaryTab: () => state.tab, subTabs: {}, navigate: () => false,
+    primaryTab: () => state.tab, primary: ['Play', 'Settings', 'Saves', 'Mods', 'System'], fadePage() {}, showPage() {}, fixedPages: () => false, playPageOn: () => true, keepNews: () => false, noteNews() {}, backToTop() {}, updateChrome() {}, noteMenuOpener() {}, subTab: 'Health', subTabs: {}, navigate: () => false,
     Element, capturedButton: null, drawSettingsTabContent() {}, settingsTab: "keybinds", async refreshPcChecks() {}, updateSystemBadge() {},
     app: { addEventListener(type, handler) { handlers[type] = handler } },
     document: {
@@ -1364,13 +1405,55 @@ test('all 14 catalogs and English fallback cover the stick messages', async () =
   for (const message of messages) assert.equal(t(message), message)
 })
 
+test('launcher errors and status messages are shown in Simplified Chinese', async () => {
+  const sources = ['main', 'config', 'runtimes', 'updater', 'process/diagnose', 'pcsetup/shaders', 'platform/windows/launch', 'platform/windows/desktop']
+    .map(file => read('../src-tauri/src/' + file + '.rs')).join('\n')
+  await setLanguage('zh-CN', null)
+  for (const message of [
+    'An installation is already in progress',
+    'An operation is already running',
+    'Another installation or update is already in progress',
+    'Choose a console',
+    'Choose a ray tracing mode',
+    'Choose a supported DLSS INT8 mode',
+    'Choose a supported DLSS preset',
+    'Choose a supported game language',
+    'Choose a supported launcher language',
+    'Choose a supported resolution',
+    'Choose at least one runtime file',
+    'Could not determine Vodkarus install directory',
+    'DirectStorage cache cap is too large',
+    'File exceeds the download limit',
+    'Game Assertion (0x80000003): Corrupted or truncated .rpf archive in your game folder. Re-copy your game files.',
+    'Game Assertion (0x80000003): Missing or corrupted appdata0.rpf. Ensure game_scarlett_master.exe is in the same folder as your .rpf files.',
+    'Mip bias must be a finite number',
+    'Missing file name',
+    'Release is missing SHA256SUMS.txt — cannot verify update integrity',
+    'Release is missing vodka-win64.zip',
+    'Starting vodkarus.exe',
+    'Stop Vodkarus before installing an update',
+    'The Windows folder could not be located',
+    'Unknown runtime package',
+    'Unknown theme',
+    'Update archive exceeded size limit',
+    'Update archive exceeds size limit',
+    'shader-replace is already clean.',
+  ]) {
+    assert.ok(sources.includes(JSON.stringify(message)), 'Native message changed: ' + message)
+    assert.match(backendText(message), /\p{Script=Han}/u, message)
+  }
+  await setLanguage('en', null)
+})
+
 test('catalogs cover launcher controls, messages and runtime descriptions', async () => {
   const required = requiredMessages()
   const tokens = text => (text.match(/\{\d+\}|<\/?[a-z]+>/gi) ?? []).sort()
   for (const code of languages) {
     const catalog = (await import('../src/locales/' + code + '.ts')).default
     assert.deepEqual(required.filter(key => !Object.hasOwn(catalog, key) || !catalog[key].trim()), [], code)
-    assert.equal(catalog.VODKA, 'VODKA', code)
+    assert.equal(catalog.Vodkarus, 'Vodkarus', code)
+    // The original project's site and community are gone. Nothing may send players there.
+    assert.doesNotMatch(JSON.stringify(catalog), /fluxer|ko-?fi|(?<!git\.)vodka\.build/i, code)
     for (const { tagline } of PALETTE_PRESETS) {
       assert.notEqual(catalog[tagline], tagline, code + ' untranslated ' + tagline)
     }
@@ -1458,6 +1541,52 @@ test('Play: repeated zero reads have a distinct localized archive hint', async (
   }
 })
 
+test('Play: the lost drive hint is localized', async () => {
+  const hint = "Windows lost the drive with the game files while the game was running. Restart the PC, then check the drive's connection, temperature and firmware."
+  assert.ok(read('../src-tauri/src/process/evidence.rs').includes(JSON.stringify(hint)), 'Native lost drive hint changed')
+  for (const code of languages) {
+    await setLanguage(code, null)
+    assert.ok(backendText(hint).trim(), code)
+    assert.notEqual(backendText(hint), hint, code)
+    assert.equal(backendText(hint), t(hint), code)
+  }
+})
+
+test('heap corruption and D3D12Core messages are localized with the action and the address', async () => {
+  const source = read('../src-tauri/src/process/diagnose.rs')
+  const heap = '{} stopped after heap corruption was detected (0xC0000374). Include launcher.log and the matching crash record if available. The exit code alone does not identify which component corrupted memory.'
+  const d3d12 = '{} stopped on an access violation in d3d12core.dll+0x{offset:x} (0xC0000005). Share launcher.log and crashes.log. {details}'
+  const details = ['Include the graphics driver version.', 'Include the runner and vkd3d-proton versions.']
+  for (const text of [heap, d3d12, ...details]) assert.ok(source.includes(JSON.stringify(text)), 'Native message changed: ' + text)
+  for (const code of languages) {
+    await setLanguage(code, null)
+    for (const kind of ['Play', 'Prepare Shaders']) {
+      for (const [text, ...kept] of [
+        [heap.replace('{}', kind), '0xC0000374', 'launcher.log'],
+        ...details.map(detail => [d3d12.replace('{}', kind).replace('{offset:x}', '1d36be').replace('{details}', detail),
+          '1d36be', '0xC0000005', 'crashes.log']),
+      ]) {
+        const shown = backendText(text)
+        assert.ok([t(kind), ...kept].every(part => shown.includes(part)), code + ' ' + shown)
+        assert.doesNotMatch(shown, /stopped|Include|Share/, code)
+      }
+    }
+  }
+  await setLanguage('en', null)
+  assert.equal(backendText(heap.replace('{}', 'Play')), heap.replace('{}', 'Play'))
+})
+
+test('Play: the damaged archive hint is localized', async () => {
+  const hint = 'One of the game\'s .rpf archives contains damaged data. Look for "request failed" in launcher.log, replace the archive named there with an intact copy and check the storage drive.'
+  assert.ok(read('../src-tauri/src/process/evidence.rs').includes(JSON.stringify(hint)), 'Native damaged archive hint changed')
+  for (const code of languages) {
+    await setLanguage(code, null)
+    assert.ok(backendText(hint).trim(), code)
+    assert.notEqual(backendText(hint), hint, code)
+    assert.equal(backendText(hint), t(hint), code)
+  }
+})
+
 test('Bindings: saving a stale edit explains how to recover in each language', async () => {
   const conflict = 'Bindings changed on disk. Your edit was not saved. Reload and try again.'
   assert.ok(read('../src-tauri/src/bindings.rs').includes('"bindings-changed"'))
@@ -1467,6 +1596,26 @@ test('Bindings: saving a stale edit explains how to recover in each language', a
     await setLanguage(code, null)
     assert.notEqual(backendText(conflict), conflict, code)
     assert.equal(backendText(conflict), t(conflict), code)
+  }
+})
+
+test('Bindings: a line that does not read is named in each language', async () => {
+  const source = read('../src-tauri/src/bindings.rs')
+  for (const text of ['bindings.ini line {line_no}: expected Key = Value', 'bindings.ini line {line_no}: invalid key',
+    'bindings.ini line {line_no}: invalid Sensitivity', 'Unsupported key binding: {trimmed}']) {
+    assert.ok(source.includes(text), 'Native message changed: ' + text)
+  }
+  for (const code of languages) {
+    await setLanguage(code, null)
+    for (const [error, ...kept] of [
+      ['bindings.ini line 12: expected Key = Value', '12'],
+      ['bindings.ini line 12: invalid Sensitivity', '12', 'Sensitivity'],
+      ['bindings.ini line 12: invalid key: Unsupported key binding: F13', '12', 'F13'],
+    ]) {
+      const text = backendText(error)
+      assert.ok(kept.every(part => text.includes(part)), code + ' ' + text)
+      assert.doesNotMatch(text, / line \d|invalid|Unsupported|expected/, code)
+    }
   }
 })
 
@@ -1653,4 +1802,18 @@ test('the rendered Allow tearing row is disabled and explained in every language
     assert.ok(!off.includes('is-dimmed') && !/<input[^>]*\sdisabled/.test(off) && !off.includes(esc(t(hint))), code)
   }
   await setLanguage('en', null)
+})
+
+test('update progress names a fork version, which has a space, in every language', async () => {
+  try {
+    for (const code of languages) {
+      await setLanguage(code)
+      for (const [sent, key] of [
+        ['Fetching checksums for v1.2.1…', 'Fetching checksums for v{0}…'],
+        ['Downloading Vodkarus v1.2.1…', 'Downloading Vodkarus v{0}…'],
+        ['Installing Vodkarus v1.2.1…', 'Installing Vodkarus v{0}…'],
+        ['Installed v1.2.1 - restarting Vodkarus...', 'Updated to v{0} — restarting Vodkarus…'],
+      ]) assert.equal(backendText(sent), t(key, '1.2.1'), code)
+    }
+  } finally { await setLanguage('en') }
 })

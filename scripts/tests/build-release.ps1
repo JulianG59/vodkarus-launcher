@@ -51,10 +51,15 @@ try {
         'crates/larp-gpu/d3d12ma/LICENSE.txt', 'crates/larp-gpu/d3d12ma/NOTICES.txt')) {
         Set-FixtureFile $file 'fixture'
     }
-    $archivoLicense = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../../crates/larp-overlay/assets/OFL.txt'))
-    Set-FixtureFile 'crates/larp-overlay/assets/OFL.txt' $archivoLicense
+    $outfitLicense = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../../launcher/src/fonts/OFL.txt'))
+    Set-FixtureFile 'launcher/src/fonts/OFL.txt' $outfitLicense
     $nisLicense = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../../crates/larp-gpu/src/nis/LICENSE.txt'))
     Set-FixtureFile 'crates/larp-gpu/src/nis/LICENSE.txt' $nisLicense
+    $linkedLicenses = foreach ($library in 'opus-1.5.2', 'libdeflate-1.27') {
+        $text = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "../../third-party/$library/COPYING"))
+        Set-FixtureFile "third-party/$library/COPYING" $text
+        "`r`n`r`n$library`r`n`r`n$text"
+    }
     $package = 'name = "larp-launcher"' + "`n" + 'version = "1.2.3"'
     Set-FixtureFile 'apps/larp/Cargo.toml' @'
 [package]
@@ -127,7 +132,8 @@ version = "1.2.3"
     $symbols = "Cs1234Abcd_8larp_hle`0Cs0123456789abcdef_11larp_loader"
     Set-FixtureFile $pdb $symbols
     Set-FixtureFile $runtime $id
-    Set-FixtureFile 'target/launcher/release/larp-launcher.exe' $id
+    $mark = 'VODKA-RELEASE:1.2.3;'
+    Set-FixtureFile 'target/launcher/release/larp-launcher.exe' ($id + $mark)
     $native = Join-Path $target 'linux launcher'
     $header = [byte[]]::new(64)
     $header[0] = 127
@@ -175,6 +181,13 @@ version = "1.2.3"
     Assert-PackageFailure 'cannot be used with -SkipBuild' @{ PgoProfdata = (Join-Path $fixture 'dist/valid.profdata') }
     Assert-PackageFailure 'cannot be used with -SkipBuild' @{ Toolchain = 'stable' }
     Remove-Item -LiteralPath (Join-Path $fixture 'dist/valid.profdata')
+
+    # Launchers refuse an update that does not name its release.
+    foreach ($wrong in '', 'VODKA-RELEASE:1.2.30;', 'VODKA-RELEASE:1.2.4;') {
+        Set-FixtureFile 'target/launcher/release/larp-launcher.exe' ($id + $wrong)
+        Assert-PackageFailure 'does not contain .VODKA-RELEASE:1\.2\.3;'
+    }
+    Set-FixtureFile 'target/launcher/release/larp-launcher.exe' ($id + $mark)
 
     # Exercise an actual native exit code, not a failure to launch a text file.
     $runtimePath = Join-Path $fixture $runtime
@@ -247,10 +260,12 @@ public class ManifestFixture {
             }
             $oldPath = $env:PATH
             $oldDxc = $env:DXC
+            $oldCargoHome = $env:CARGO_HOME
             Push-Location -LiteralPath $bin
             try {
                 $env:PATH = $bin
                 $env:DXC = 'dxc.cmd'
+                $env:CARGO_HOME = Join-Path $bin 'cargo home'
                 Set-Runner pnpm 1
                 Set-Runner corepack 1
                 $profileData = "profile`0Cs00000000_8larp_hle`0$symbols"
@@ -328,10 +343,12 @@ public class ManifestFixture {
                     $hasWarning = ($warnings -join ' ') -match 'Cannot verify the training compiler or larp version'
                     if ($hasWarning -ne ($profileName -eq 'merged.profdata')) { throw "Unexpected PGO warnings: $warnings" }
                     $path = (Join-Path $bin $profileName).Replace('\', '/')
-                    $flags = @('-C', 'target-cpu=x86-64-v3', '-C', "profile-use=$path")
-                    $expected = if ($path -match '\s') { '|' + ($flags -join [char]31) } else { ($flags -join ' ') + '|' }
+                    # The most specific folder comes last, where rustc prefers it.
+                    $remap = @("$env:USERPROFILE=home", "$fixture=vodka", "$target=target", "$env:CARGO_HOME=cargo") |
+                        ForEach-Object { "--remap-path-prefix=$_" }
+                    $expected = '|' + ((@('-C', 'target-cpu=x86-64-v3') + $remap + @('-C', "profile-use=$path")) -join [char]31)
                     if ($calls.Count -ne 2 -or $calls[0] -cne "+stable build --release --locked -p larp --target x86_64-pc-windows-msvc|$expected" -or
-                        $calls[1] -cne 'build --release --locked||') { throw "Unexpected Cargo calls: $calls" }
+                        $calls[1] -cne "build --release --locked||$($remap -join [char]31)") { throw "Unexpected Cargo calls: $calls" }
                     if ($record.Count -ne 2 -or $record[0] -cne 'Verified PGO profile with stable (123 functions).') {
                         throw "Unexpected PGO verification or runtime input record: $record"
                     }
@@ -354,6 +371,8 @@ public class ManifestFixture {
                 Pop-Location
                 $env:PATH = $oldPath
                 $env:DXC = $oldDxc
+                if ($null -eq $oldCargoHome) { Remove-Item -LiteralPath Env:CARGO_HOME -ErrorAction SilentlyContinue }
+                else { $env:CARGO_HOME = $oldCargoHome }
             }
         }
         # A successful check with redirected stderr must reach the next gate.
@@ -405,9 +424,9 @@ public class ManifestFixture {
     if ($sums -ne "$((Get-FileHash -LiteralPath $zip).Hash)  vodka-win64.zip") { throw 'Incorrect sums.' }
     $archive = [IO.Compression.ZipFile]::OpenRead($zip)
     try {
-        $reader = [IO.StreamReader]::new($archive.GetEntry('licenses/Archivo-OFL.txt').Open())
+        $reader = [IO.StreamReader]::new($archive.GetEntry('licenses/Outfit-OFL.txt').Open())
         try {
-            if ($reader.ReadToEnd() -cne $archivoLicense) { throw 'Changed standalone Archivo license.' }
+            if ($reader.ReadToEnd() -cne $outfitLicense) { throw 'Changed standalone Outfit license.' }
         } finally { $reader.Dispose() }
         $reader = [IO.StreamReader]::new($archive.GetEntry('licenses/NIS-LICENSE.txt').Open())
         try {
@@ -416,9 +435,11 @@ public class ManifestFixture {
         $reader = [IO.StreamReader]::new($archive.GetEntry('licenses/D3D12MA-NOTICES.txt').Open())
         try {
             $notices = $reader.ReadToEnd()
-            if (!$notices.StartsWith('fixture') -or !$notices.Contains($archivoLicense) -or
+            if (!$notices.StartsWith('fixture') -or !$notices.Contains($outfitLicense) -or
                 !$notices.Contains('NVIDIA Image Scaling (NIS)') -or
-                !$notices.EndsWith(($nisLicense -replace '(?m)^// ?', ''))) { throw 'Missing legacy updater notices.' }
+                !$notices.EndsWith(($nisLicense -replace '(?m)^// ?', '') + -join $linkedLicenses)) {
+                throw 'Missing legacy updater notices.'
+            }
         } finally { $reader.Dispose() }
         $scripts = @($archive.Entries.FullName -like 'linux/*')
         if (Compare-Object $linux $scripts) { throw "Unexpected Linux files: $scripts" }
@@ -432,6 +453,32 @@ public class ManifestFixture {
             if ($reader.ReadToEnd() -ne ('2' * 32)) { throw 'Wrong Blackwell shader in ZIP.' }
         } finally { $reader.Dispose() }
     } finally { $archive.Dispose() }
+
+    # No packaged file may name the user of this PC, in either text encoding.
+    $launcherFile = 'target/launcher/release/larp-launcher.exe'
+    $launcherPath = Join-Path $fixture $launcherFile
+    foreach ($leak in "$env:USERPROFILE\.cargo\registry", $env:USERPROFILE.Replace('\', '/'),
+        $env:USERPROFILE.Replace('\', '\\').ToUpperInvariant(), "D:\build\$env:USERNAME\vodka", 'D:\Users\Example\.rustup', '/home/example/.cargo') {
+        foreach ($encoding in [Text.Encoding]::UTF8, [Text.Encoding]::Unicode) {
+            [IO.File]::WriteAllBytes($launcherPath, [byte[]]([Text.Encoding]::ASCII.GetBytes("$id$mark`0") + $encoding.GetBytes($leak)))
+            Assert-PackageFailure 'zipped vodkarus-launcher\.exe names a folder'
+        }
+    }
+    Set-FixtureFile $launcherFile "$id$mark`0vodka\crates`0cargo\registry`0${env:USERNAME}s`0C:\Users\`0home\AppData\Local`0/home/`0/homes/example/"
+    Set-FixtureFile 'README.md' 'Packages from /home/example/vodka also work.'
+    & $packager -TargetDir $target -SkipBuild -SkipInstaller -SkipManifestCheck
+    Set-FixtureFile $launcherFile ($id + $mark)
+    [IO.File]::WriteAllBytes($native, [byte[]]($elf + [Text.Encoding]::ASCII.GetBytes("`0/home/example/.cargo")))
+    Assert-PackageFailure 'Linux launcher names a folder' @{
+        SkipManifestCheck = $true; WithLinux = $true; LinuxLauncher = $native
+        LinuxLauncherSha256 = (Get-FileHash -LiteralPath $native).Hash
+    }
+    [IO.File]::WriteAllBytes($native, $elf)
+    $published = (Get-FileHash -LiteralPath $zip).Hash
+    Set-FixtureFile 'README.md' "See $env:USERPROFILE\notes."
+    Assert-PackageFailure 'zipped README\.md names a folder'
+    Set-FixtureFile 'README.md' 'fixture'
+    if ((Get-FileHash -LiteralPath $zip).Hash -ne $published) { throw 'Published a zip that names the user.' }
 
     # An old archive on disk must not join a Windows-only mirror upload.
     $linuxName = 'vodka-linux-x86_64.tar.gz'
@@ -465,7 +512,7 @@ public class ManifestFixture {
     if (Compare-Object @('vodka-win64.zip', $linuxName, 'SHA256SUMS.txt') $assets) { throw "Unexpected combined assets: $assets" }
     $entries = @(python -B -c "import sys, tarfile; print(*tarfile.open(sys.argv[1]).getnames(), sep='\n')" $linuxArchive)
     if ($LASTEXITCODE -or 'vodka/vodkarus-launcher' -notin $entries -or
-        'vodka/licenses/Archivo-OFL.txt' -notin $entries -or
+        'vodka/licenses/Outfit-OFL.txt' -notin $entries -or
         'vodka/licenses/NIS-LICENSE.txt' -notin $entries -or
         @($entries -like '*launcher*').Count -ne 1 -or @($entries -like '*.py').Count -ne 0 -or
         (Compare-Object @($expected | ForEach-Object { "vodka/$_" }) @($entries -like 'vodka/shader-replace/*.*'))) {

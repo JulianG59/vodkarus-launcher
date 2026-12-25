@@ -77,7 +77,7 @@ test('filtered rows append once per frame, preserve matching text, and expire wi
     createDocumentFragment: node,
   }
   globalThis.requestAnimationFrame = callback => queue.push(callback)
-  Object.assign(state, { tab: 'Logs', logFilter: 'problems', logSearch: '[foo.*]', autoScroll: true })
+  Object.assign(state, { tab: 'Logs', subTab: 'Logs', logFilter: 'problems', logSearch: '[foo.*]', autoScroll: true })
   logsPage.mounted()
   assert.match(empty.textContent, /No logs yet/)
   appendLogs([{ ...shader, text: 'Skipped [foo\x1b[32m.*]\x1b[0m [FOO.*]' }], '13:00')

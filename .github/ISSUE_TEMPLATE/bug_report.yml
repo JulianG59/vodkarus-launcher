@@ -58,6 +58,7 @@ body:
       options:
         - Series S
         - Series X
+        - PS5 Pro
     validations:
       required: true
 

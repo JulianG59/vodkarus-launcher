@@ -612,7 +612,7 @@ fn allowed_release_entry(raw: &str) -> Option<PathBuf> {
         ("scripts", Some(file)) if file.as_os_str() == "get-runtimes.ps1" && iter.next().is_none() => Some(clean),
         ("licenses", Some(file)) if iter.next().is_none() && matches!(
             file.as_os_str().to_str()?,
-            "Archivo-OFL.txt" | "D3D12MA-LICENSE.txt" | "D3D12MA-NOTICES.txt"
+            "Outfit-OFL.txt" | "D3D12MA-LICENSE.txt" | "D3D12MA-NOTICES.txt"
                 | "NIS-LICENSE.txt" | "VI-Ultrawide-CREDITS.txt"
         ) => Some(clean),
         ("shader-replace", Some(file)) => {
@@ -639,7 +639,7 @@ fn shader_inventory(file: File) -> Result<BTreeSet<PathBuf>> {
     let mut names = BTreeSet::new();
     for i in 0..archive.len() {
         let member = archive.by_index_raw(i)?;
-        let name = member.name().replace('\\', "/");
+        let name = member.name()?.replace('\\', "/");
         let name = name.trim_start_matches("./");
         if member.is_dir() || !name.starts_with("shader-replace/") {
             continue;
@@ -1151,7 +1151,7 @@ mod tests {
 
     #[test]
     fn release_allowlist_accepts_only_named_licenses_in_the_licenses_folder() {
-        for name in ["Archivo-OFL.txt", "NIS-LICENSE.txt"] {
+        for name in ["Outfit-OFL.txt", "NIS-LICENSE.txt"] {
             assert!(allowed_release_entry(&format!("licenses/{name}")).is_some());
             assert!(allowed_release_entry(&format!("licenses/{name}.bak")).is_none());
             assert!(allowed_release_entry(&format!("licenses/extra/{name}")).is_none());
@@ -1466,7 +1466,7 @@ mod tests {
             writer.write_all(b"complete").unwrap();
         }
         let mut zip = ZipArchive::new(writer.finish().unwrap()).unwrap();
-        let offset = zip.by_index(2).unwrap().data_start();
+        let offset = zip.by_index(2).unwrap().data_start().unwrap();
         let mut file = zip.into_inner();
         file.seek(SeekFrom::Start(offset)).unwrap();
         file.write_all(b"partial").unwrap();

@@ -100,12 +100,15 @@ pub(crate) struct GameDisplays {
     /// The size of the display the game opens on.
     width: Option<u32>,
     height: Option<u32>,
+    /// The size uw-options.ini sets, which Ultrawide uses on any display.
+    fixed: Option<(u32, u32)>,
 }
 
 #[tauri::command]
 pub(crate) async fn game_displays(
     choice: String,
     data_dir: PathBuf,
+    larp_exe: PathBuf,
 ) -> Result<GameDisplays, String> {
     async_runtime::spawn_blocking(move || {
         let displays = crate::platform::displays();
@@ -115,6 +118,7 @@ pub(crate) async fn game_displays(
             displays,
             width,
             height,
+            fixed: crate::hardware::ultrawide_size(&larp_exe),
         }
     })
     .await

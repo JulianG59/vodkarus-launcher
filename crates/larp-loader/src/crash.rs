@@ -533,7 +533,9 @@ pub(crate) unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i
     }
     if fault.ExceptionCode == EXCEPTION_ACCESS_VIOLATION
         // SAFETY: the faulting thread's context for this exception.
-        && crate::script_guard::recover(fault, unsafe { &mut *(*info).ContextRecord })
+        && (crate::kind_lookup_guard::recover(fault, unsafe { &mut *(*info).ContextRecord })
+            // SAFETY: as above.
+            || crate::script_guard::recover(fault, unsafe { &mut *(*info).ContextRecord }))
     {
         return -1; // EXCEPTION_CONTINUE_EXECUTION
     }

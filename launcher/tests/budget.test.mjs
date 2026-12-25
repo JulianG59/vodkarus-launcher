@@ -12,7 +12,7 @@ registerHooks({
     return next(specifier === './controls' ? specifier + '.ts' : specifier, context)
   },
 })
-const { evaluateConfigFit, fitHardware, fitSignature, trimEdits, presetAdvice, int8Advice, suggestInt8 } = await import('../src/budget.ts')
+const { evaluateConfigFit, fitHardware, fitSignature, ranShort, trimEdits, presetAdvice, int8Advice, suggestInt8 } = await import('../src/budget.ts')
 const cases = JSON.parse(readFileSync(new URL('budget-cases.json', import.meta.url)))
 const config = (launch = {}) => ({
   launch: { console: 'series-s', resolution: 'default', dlssPreset: 'default', rrPreset: 'auto', dlssInt8: 'off', ...launch },
@@ -112,6 +112,39 @@ test('Radeon estimates imported DLSS multi-frame settings as FSR 2x and preserve
   }
 })
 
+test('a measured run raises the estimate for its GPU and driver but never lowers it', () => {
+  const hw = { gpu: 'RTX 4070 SUPER', driverVersion: '1', arch: 'ada', vendorId: 0x10de, vramBytes: 11997 * 2 ** 20 }
+  const cfg = config({ console: 'series-x', resolution: '2560x1440' })
+  const values = {
+    upscaler: 'dlss', upscaler_mode: 'quality', ray_reconstruction: 'off', neural_rendering: 'on',
+    frame_generation: '2x', frame_generator: 'dlss', frame_warp: 'on',
+  }
+  const observed = {
+    ...JSON.parse(fitSignature(hw, cfg, values)).at(-1), schema: 1, gpu: hw.gpu, driverVersion: '1', windows: 232,
+    peakUsedMb: 10895, medianUsedMb: 10099, medianBudgetMb: 10971,
+    maxPressureLevel: 3, overTargetSamples: 27478, totalSamples: 208101,
+  }
+  const mib = (last, settings = values, options = cfg) =>
+    Math.round(evaluateConfigFit(hw, options, settings, last).estimated_gb * 1024)
+  assert.equal(mib(undefined), 8592)
+  assert.equal(mib(observed), 10099)
+  const fit = evaluateConfigFit(hw, cfg, values, observed)
+  // These settings ran short of memory, so the fit must not promise full texture detail.
+  assert.equal(fit.verdict, 'tight')
+  assert.deepEqual(fit.trim_actions, [])
+  const calm = { ...observed, maxPressureLevel: 1, overTargetSamples: 0 }
+  assert.equal(evaluateConfigFit(hw, cfg, values, calm).verdict, 'fits')
+  assert.equal(evaluateConfigFit(hw, cfg, { ...values, neural_rendering: 'off' }, observed).verdict, 'fits')
+  assert.equal(Math.round(fit.segments.reduce((sum, s) => sum + s.gb * 1024, 0)), 10099)
+  // Other settings keep the model's own difference, on top of the measured gap.
+  assert.equal(mib(observed, { ...values, neural_rendering: 'off' }), 10099 - 544)
+  const s = config({ console: 'series-s', resolution: '2560x1440' })
+  assert.equal(mib(observed, values, s), mib({ ...observed, medianUsedMb: 0 }, values, s) + 1507)
+  for (const change of [{ medianUsedMb: 7000 }, { windows: 2 }, { driverVersion: '2' }, { gpu: 'other' }]) {
+    assert.equal(mib({ ...observed, ...change }), 8592, JSON.stringify(change))
+  }
+})
+
 test('manual streaming estimates use pager Auto by physical size, available budget and Wine policy', () => {
   for (const [gb, budget, linux, streamBudget, delta] of [
     [8, 7200, false, 3600, 0], [8, 7600, false, 3600, 0], [8, 6800, false, 3400, 0],
@@ -193,7 +226,7 @@ function fixture() {
     config: config({ console: 'series-x', dlssPreset: 'M' }), hardware: ampere, hardwarePending: false,
     isNvidiaGpu: () => true, dlssFgStackState: () => ({}), t: String, refreshSettingsViewPreservingFocus() {},
     settingValue: key => app.pendingSettingWrites[key] ?? app.values[key] ?? 'default',
-    settingsLoaded: true, values: { ...stacked }, pendingSettingWrites: {}, writes: [], evaluateConfigFit, trimEdits, fitHardware, fitSignature,
+    settingsLoaded: true, values: { ...stacked }, pendingSettingWrites: {}, writes: [], evaluateConfigFit, ranShort, trimEdits, fitHardware, fitSignature,
     tx: (key, ...params) => key.replace(/\{(\d+)\}/g, (_, index) => params[index]), icons: { close: 'X' },
     getLanguage: () => 'en', updateQuickGraphics() {}, saveConfig: async () => {},
     flushSettingWrites() { app.writes.push(app.pendingSettingWrites); app.pendingSettingWrites = {} },
@@ -576,6 +609,20 @@ test('Auto with Ultrawide shows and budgets the native display size', () => {
   for (const display of [undefined, { displayWidth: 7681, displayHeight: 2160 }, { displayWidth: 5120, displayHeight: 4321 },
     { displayWidth: 639, displayHeight: 360 }, { displayWidth: 640, displayHeight: 359 }]) {
     assert.equal(outputSize('series-x', 'default', display, true), outputSize('series-x', 'default', display))
+  }
+})
+
+test('Auto with Ultrawide budgets the size uw-options.ini sets, on any display', () => {
+  for (const display of [{ displayWidth: 3840, displayHeight: 2160 }, { displayWidth: 7681, displayHeight: 2160 }, {}]) {
+    const known = { ...ampere, ...display }
+    const hw = { ...known, fixedSize: [2176, 1224] }
+    for (const console of ['series-s', 'series-x']) {
+      assert.equal(outputSize(console, 'default', hw, true), '2176x1224')
+      assert.equal(outputSize(console, '2560x1440', hw, true), '2560x1440')
+      assert.equal(outputSize(console, 'default', hw), outputSize(console, 'default', known))
+      assert.deepEqual(evaluateConfigFit(hw, config({ console, ultrawide: true }), {}),
+        evaluateConfigFit(hw, config({ console, ultrawide: true, resolution: '2176x1224' }), {}))
+    }
   }
 })
 

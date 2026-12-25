@@ -883,7 +883,7 @@ fn feature_bytes(work: [u32; 2]) -> u64 {
     (vram::model().neural_pass_mib(pixels(work) as f64) as u64).saturating_mul(1 << 20)
 }
 
-/// Preserve the single-pass startup and recovery threshold: two work
+/// Preserve the single-pass startup threshold: two work
 /// textures and a full-size resolve. NGX decides if its own model fits.
 fn base_bytes(size: [u32; 2], work: [u32; 2]) -> u64 {
     pixels(size)
@@ -892,7 +892,18 @@ fn base_bytes(size: [u32; 2], work: [u32; 2]) -> u64 {
 }
 
 fn fits_budget(memory: Option<Figures>, size: [u32; 2], work: [u32; 2]) -> bool {
-    memory.is_some_and(|f| f.budget > f.used && f.budget - f.used >= base_bytes(size, work))
+    has_room(memory, base_bytes(size, work))
+}
+
+/// After a pause for memory the model must fit as well as its textures. With
+/// room for the textures alone, each resume went over the budget again and
+/// paused within a second, with a hitch of up to 0.6 s each time.
+fn fits_resume(memory: Option<Figures>, size: [u32; 2], work: [u32; 2]) -> bool {
+    has_room(memory, base_bytes(size, work).max(feature_bytes(work)))
+}
+
+fn has_room(memory: Option<Figures>, bytes: u64) -> bool {
+    memory.is_some_and(|f| f.budget > f.used && f.budget - f.used >= bytes)
 }
 
 /// Keep the working prefix and add as many passes as the current budget
@@ -1451,7 +1462,7 @@ impl Presenter {
         let Some(recovery) = &mut self.recovery else {
             return false;
         };
-        let good = !bad && self.state.is_none() && fits_budget(memory, size, work);
+        let good = !bad && self.state.is_none() && fits_resume(memory, size, work);
         if recovery.observe(frame, good) {
             self.last_retry = Some((frame, recovery.required));
             self.recovery = None;
@@ -2672,7 +2683,7 @@ mod tests {
     fn recovery_requires_distinct_good_frames_and_room_for_the_current_size() {
         let mut p = Presenter::default();
         let size = [128, 128];
-        let need = base_bytes(size, size);
+        let need = feature_bytes(size);
         let fit = figures(need + 1, 1);
         assert!(!p.memory_blocked(0, 0, 2, None, size, size));
         assert!(!p.memory_blocked(0, 0, 2, figures(1, 1), size, size));
@@ -2692,7 +2703,7 @@ mod tests {
             assert!(p.memory_blocked(300, 0, 2, bad, size, size));
         }
         assert!(p.memory_blocked(301, 0, 2, fit, size, size));
-        assert!(p.memory_blocked(302, 0, 2, fit, [256, 128], size));
+        assert!(p.memory_blocked(302, 0, 2, fit, size, [512, 512]));
         assert_eq!(p.recovery.as_ref().unwrap().good, 0);
         for frame in 303..602 {
             assert!(p.memory_blocked(frame, 0, 2, fit, size, size));
@@ -3181,7 +3192,7 @@ mod tests {
     }
 
     #[test]
-    fn single_pass_admission_and_recovery_only_require_the_base_textures() {
+    fn admission_requires_the_base_textures_and_recovery_the_model_too() {
         let budget = 8 << 30;
         let size = [1920, 1080];
         let base = 1920 * 1080 * 12;
@@ -3195,8 +3206,12 @@ mod tests {
         assert!(!fits_budget(figures(budget, budget - base + 1), size, size));
         let mut p = Presenter::default();
         assert!(p.memory_blocked(0, 0, 3, fit, size, size));
-        for frame in 1..=300 {
-            assert_eq!(p.memory_blocked(frame, 0, 2, fit, size, size), frame < 300);
+        for frame in 1..=600 {
+            assert!(p.memory_blocked(frame, 0, 2, fit, size, size));
+        }
+        let fit = figures(budget, budget - feature_bytes(size));
+        for frame in 601..=900 {
+            assert_eq!(p.memory_blocked(frame, 0, 2, fit, size, size), frame < 900);
         }
     }
 

@@ -1,0 +1,76 @@
+# Keeps the Graphify graph under the free plan's 25,000 nodes.
+# Indexed: crates/larp-gpu, storage streaming, thread and memory placement, and
+# the game hooks in apps/larp. That is where VRAM, FPS and stutter work happens.
+
+# Bundled libraries. Never edited here.
+third-party/
+crates/larp-gpu/d3d12ma/
+
+# Shader translator. Editing it rebuilds every player's shader cache.
+crates/larp-shader/
+shaders/
+
+# Launcher. Remove this line to index it (about 3,600 nodes).
+launcher/
+
+# Input, audio, saves, network and the other console services.
+crates/larp-hle/src/*.rs
+crates/larp-hle/src/settings/
+crates/larp-hle/src/modules/gameinput/
+crates/larp-hle/src/modules/gameinput.rs
+crates/larp-hle/src/modules/apu/
+crates/larp-hle/src/modules/apu.rs
+crates/larp-hle/src/modules/audio.rs
+crates/larp-hle/src/modules/dsp.rs
+crates/larp-hle/src/modules/files.rs
+crates/larp-hle/src/modules/lifecycle.rs
+crates/larp-hle/src/modules/media.rs
+crates/larp-hle/src/modules/net.rs
+crates/larp-hle/src/modules/speech.rs
+crates/larp-hle/src/modules/storage.rs
+crates/larp-hle/src/modules/xasync/
+crates/larp-hle/src/modules/xasync.rs
+crates/larp-hle/src/modules/xg*.rs
+crates/larp-hle/src/modules/xgamesave/
+crates/larp-hle/src/modules/xnetworking.rs
+crates/larp-hle/src/modules/xpackage.rs
+crates/larp-hle/src/modules/xstore.rs
+crates/larp-hle/src/modules/xsystem.rs
+crates/larp-hle/src/modules/xuser.rs
+
+# Small support crates.
+crates/larp-formats/
+crates/larp-game/
+crates/larp-loader/
+crates/larp-opus/
+crates/larp-overlay/
+crates/larp-pe/
+crates/larp-tracy/
+crates/larp-ultrawide/
+
+# AMD and Intel upscalers and frame generation.
+crates/larp-gpu/src/ffx.rs
+crates/larp-gpu/src/fsr/
+crates/larp-gpu/src/fsr.rs
+crates/larp-gpu/src/fsrfg.rs
+crates/larp-gpu/src/xefg.rs
+crates/larp-gpu/src/xess.rs
+
+# Capture and replay tools, and tests kept in files of their own.
+crates/larp-gpu/src/capture/
+crates/larp-gpu/src/capture.rs
+**/replay.rs
+**/replay/
+**/tests/
+**/tests.rs
+**/*_tests.rs
+
+# Linux, release scripts, agent workflows and generated files.
+linux/
+scripts/
+evals/
+.agents/
+.github/
+dist/
+target/
+graphify-out/

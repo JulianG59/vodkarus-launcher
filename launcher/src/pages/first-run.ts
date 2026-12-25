@@ -46,8 +46,7 @@ export function firstRunPlayHint(): string {
 }
 
 function redrawSetup(focus?: string): void {
-  if (state.tab !== 'Play') return views.updateChrome()
-  views.renderPane()
+  views.renderPane('Play')
   if (focus && document.activeElement === document.body) el(focus)?.focus()
 }
 

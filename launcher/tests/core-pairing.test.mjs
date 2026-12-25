@@ -28,7 +28,7 @@ function fixture(storage = new Map()) {
     localStorage: { getItem: k => storage.get(k), setItem: (k, v) => storage.set(k, v) },
     reportSaveFailure(error) { s.error = error },
     setNotice(error) { s.error = error }, updateSetupBadge() {}, settingValue() {}, updateSyncPill() {}, flashSaved() {},
-    updateFactsBar() {}, updateQuickGraphics() {}, updateChrome() {}, renderPane() {},
+    updateFactsBar() {}, updateQuickGraphics() {}, updateChrome() {}, renderPane() {}, drawSettingsTabContent() {}, refreshDisplays() { s.displaysFor = s.config.paths.larpExe },
     runtimeAuto: { changed() {}, settled() {} }, offer: mismatch,
     async open() { s.calls.push('picker'); return s.choice },
     async invoke(command, args) {
@@ -73,6 +73,7 @@ test('startup publishes both paths before automatic installs, switch commits onl
   assert.deepEqual(s.config.paths, s.saved.paths)
   assert.equal(s.host.hidden, true)
   assert.equal(s.setupChecks[0].detail, bundled)
+  assert.equal(s.displaysFor, bundled, 'uw-options.ini lies beside the core')
   assert.equal(s.pathStates.larpExe.state, 'ok')
   assert.equal(s.runtimesChecked, true)
   assert.equal(s.automaticRuntimeIds('startup', s, s.packages).length, 1)

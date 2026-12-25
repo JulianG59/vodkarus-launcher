@@ -10,6 +10,8 @@ export interface ReportLocale {
   metrics: [string, string, string]
   name: (run: BenchmarkRun) => string
   number: (value: number) => string
+  /** The run's highest video memory use, or nothing when it was not recorded. */
+  vram: (run: BenchmarkRun) => string
   settings: (run: BenchmarkRun) => string[]
 }
 
@@ -131,8 +133,9 @@ export async function renderReport(
     text(locale.name(run), x, y + 34, `650 20px ${theme.display}`, theme.fg)
     const { fps_mean: fps, frametime_p95_ms: p95, frametime_p99_ms: p99 } = run.summary
     text(`${locale.number(fps)} FPS`, x, y + 74, `700 32px ${theme.display}`, color)
-    text(`P95  ${locale.number(p95)} ms`, x + 260, y + 72, `600 18px ${theme.sans}`, theme.fg)
-    text(`P99  ${locale.number(p99)} ms`, x + 450, y + 72, `600 18px ${theme.sans}`, theme.fg)
+    text(`P95  ${locale.number(p95)} ms`, x + 220, y + 72, `600 18px ${theme.sans}`, theme.fg)
+    text(`P99  ${locale.number(p99)} ms`, x + 365, y + 72, `600 18px ${theme.sans}`, theme.fg)
+    text(locale.vram(run), x + 510, y + 72, `600 18px ${theme.sans}`, theme.fg)
     const meta = [`Vodkarus ${run.vodka}`, `VIrage ${run.virage}`, ...(run.adapter ? [run.adapter] : [])]
     // Shrink the type until the settings and versions fit the card: nothing is cut.
     let size = 16

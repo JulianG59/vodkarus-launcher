@@ -102,10 +102,6 @@ pub const MODULE: u32 =
 /// Every pass.
 pub const ALL: u32 = MODULE | FIRST;
 
-/// The asphalt road's material pixel program, by its own hash
-/// ([`Module::road_normal_gradients`]).
-const ROAD_MATERIAL: u64 = 0xd4f7_cbbb_f181_e452;
-
 /// `LARP_ABI_WIDE_LOADS` (default on; `0`, `off` or `false` turns it off):
 /// raw buffer reads are widened across what cannot change a buffer (texture
 /// and output stores, stores to the code's own memory) and over a hole of
@@ -2362,15 +2358,14 @@ impl Module {
         }
         // After every pass that moves or merges a value, so that the
         // gradients stay at the join they are made in.
-        if crate::emit::by_hash::current_hash() == ROAD_MATERIAL {
-            self.road_normal_gradients();
-        }
+        self.road_normal_gradients();
         placed
     }
 
-    /// The road material ([`ROAD_MATERIAL`]) reads the normals of its four
-    /// layers each in a branch of its own, all at one of the same two
-    /// parallax-corrected coordinate pairs. Neighbouring pixels can leave
+    /// The road materials (`PS_TexturedDeferred` and its relatives, dozens of
+    /// programs) read the normals of their four layers each in a branch of
+    /// its own, all at one of the same two parallax-corrected coordinate
+    /// pairs. Neighbouring pixels can leave
     /// out different layers, so the implicit gradient of such a read can
     /// take a pixel that never made the coordinates: a steep normal on a
     /// single pixel, which flashes dark under headlights.
@@ -2380,8 +2375,9 @@ impl Module {
     /// reads stay in their branches: no more of them, the same views, and
     /// the same level clamp and sampler bias.
     ///
-    /// Nothing changes unless all four reads have this shape. Adapted from
-    /// @rison1337's VODKA #1566.
+    /// The shape decides, not the program's hash: nothing changes unless
+    /// there are exactly four such reads. Adapted from @rison1337's VODKA
+    /// #1566, which covered one road program (`d4f7cbbbf181e452`).
     fn road_normal_gradients(&mut self) -> bool {
         let Some(&sample) = self.func_ids.get("dx.op.sample.f32") else {
             return false;
@@ -20067,36 +20063,23 @@ mod road_tests {
     }
 
     #[test]
-    fn only_the_road_program_is_rewritten() {
-        let finish = |hash| {
-            let _hash = by_hash::enter_hash(hash);
-            road(Shape::Road).s.finish()
-        };
-        let plain = finish(0);
-        validate(plain.clone(), "plain");
-        let rewritten = finish(ROAD_MATERIAL);
-        assert_ne!(rewritten, plain);
-        assert_eq!(rewritten, finish(ROAD_MATERIAL));
-        validate(rewritten, "road");
-        let near = (0..64).map(|bit| ROAD_MATERIAL ^ 1 << bit);
-        for hash in near.chain([ROAD_MATERIAL.swap_bytes(), u64::MAX, 0x922e_1d0e_e1e1_9a85]) {
-            assert_eq!(finish(hash), plain, "{hash:016x}");
-        }
-
-        // The gate stands after the passes, whichever of them run.
+    fn every_program_of_the_shape_is_rewritten() {
+        // The rewrite stands after the passes, whichever of them run, and
+        // asks nothing of the program's hash.
         for passes in [DEAD, DEAD | FOLD | REUSE, MODULE] {
-            for (hash, reads) in [(ROAD_MATERIAL, (0, 4)), (ROAD_MATERIAL ^ 1, (4, 0))] {
+            for hash in [0, 0xd4f7_cbbb_f181_e452, 0x02ff_1207_8399_abd9, u64::MAX] {
                 let _hash = by_hash::enter_hash(hash);
                 let mut s = road(Shape::Road).s;
                 s.m.optimise(passes);
-                assert_eq!((count(&s.m, SAMPLE), count(&s.m, GRAD)), reads, "{passes} {hash:016x}");
+                assert_eq!((count(&s.m, SAMPLE), count(&s.m, GRAD)), (0, 4), "{passes} {hash:016x}");
             }
         }
+        validate(road(Shape::Road).s.finish(), "road");
     }
 
     /// The title's own program in every profile and form. Set
-    /// `LARP_ROAD_CONTAINER` to its container; `LARP_AUDIT_OUT` keeps the
-    /// translations with and without the rewrite.
+    /// `LARP_ROAD_CONTAINER` to the container of a road material;
+    /// `LARP_AUDIT_OUT` keeps the translations.
     #[test]
     #[ignore = "requires the title's road material container and the DXIL validator"]
     fn road_container_translates_and_validates() {
@@ -20126,12 +20109,6 @@ mod road_tests {
         emit::set_translator_facts(emit::TranslatorFacts { wine: profile == "amd-wine", ..Default::default() });
 
         let bytes = std::fs::read(path).unwrap();
-        assert_eq!(emit::key::program_id(&bytes), ROAD_MATERIAL);
-        // The same program under another hash: a bit of the container's own
-        // digest, which no translation reads.
-        let mut other = bytes.clone();
-        other[4] ^= 1;
-        assert_ne!(emit::key::program_id(&other), ROAD_MATERIAL);
         let mut validator = Validator::load(Validator::default_path().as_deref()).unwrap();
         type Form = fn(&[u8]) -> Result<emit::HostShader, crate::ShaderError>;
         let forms: [(&str, Form); 4] = [
@@ -20141,17 +20118,12 @@ mod road_tests {
             ("quad-lean", |c| emit::with_promote_cbvs_disabled(|| emit::translate_quad_masked(c))),
         ];
         for (form, translate) in forms {
-            let mut dxil = [&bytes, &other].map(|c| translate(c).unwrap().dxil);
-            for d in &mut dxil {
-                validator.validate(d).unwrap_or_else(|e| panic!("{profile} {form}: {e}"));
-            }
+            let mut dxil = translate(&bytes).unwrap().dxil;
+            validator.validate(&mut dxil).unwrap_or_else(|e| panic!("{profile} {form}: {e}"));
             if let Ok(out) = std::env::var("LARP_AUDIT_OUT") {
-                for (d, kind) in dxil.iter().zip(["road", "plain"]) {
-                    std::fs::write(format!("{out}/{profile}-{form}-{kind}.dxil"), d).unwrap();
-                }
+                std::fs::write(format!("{out}/{profile}-{form}.dxil"), &dxil).unwrap();
             }
-            assert!(dxil[0] != dxil[1], "{profile} {form}: not rewritten");
-            println!("OK {profile} {form}: {} bytes, {} without", dxil[0].len(), dxil[1].len());
+            println!("OK {profile} {form}: {} bytes", dxil.len());
         }
     }
 }

@@ -31,7 +31,8 @@ function fixture() {
     el() {}, renderNotice() {}, updateSetupBadge() {}, updateSystemBadge() {}, flushPendingWrites() {},
     // Like the real one: a staged value counts only once it is written.
     saveConfig: async (_label, edit) => { await state.write?.(); if (edit) state.config.paths[edit.key] = edit.value },
-    refreshSettings() {}, refreshDisplays() {}, refreshReady() {}, updateChrome() { state.refreshedChrome = true }, renderPane() { state.html = state.renderSaves() },
+    refreshSettings() {}, refreshDisplays() {}, refreshReady() {}, updateFactsBar() {}, updateChrome() { state.refreshedChrome = true }, renderPane() { state.refreshedChrome = true; state.html = state.renderSaves() },
+    drawSettingsTabContent() {},
     refreshBindings() { state.bindingsReloads++ },
     open: async () => state.pick,
     currentSaves: async dataDir => ({ path: dataDir, slots: 2, newest: null }),
@@ -182,7 +183,6 @@ test('using another folder checks it, changes only the setting and lists the old
 test('a switch that is cancelled or fails at any step keeps the old folder', async () => {
   const steps = {
     cancelled: s => { s.confirmUseFolder = async () => false },
-    'other tab': s => { s.confirmUseFolder = async () => { s.tab = 'System'; return true } },
     check_save_folder: () => {},
     check_path: () => {},
     'disk full': s => { s.write = async () => { throw 'disk full' } },
@@ -204,13 +204,14 @@ test('a switch that is cancelled or fails at any step keeps the old folder', asy
     assert.equal(s.bindingsState, bindings, step)
     assert.equal(s.setupBusy, null, step)
     assert.ok(!s.requests.some(request => request.command === 'find_saves'), step)
-    if (!['cancelled', 'other tab'].includes(step)) assert.ok(s.notice.error, step)
+    if (step !== 'cancelled') assert.ok(s.notice.error, step)
   }
 })
 
 test('a switch stays busy until it is written and looks once more right before that', async () => {
   const changes = {
     none() {},
+    // Scrolling on to another page is no reason to stop.
     tab(s) { s.tab = 'System' },
     folder(s) { s.config.paths.dataDir = 'B' },
     game(s) { s.process = { active: true } },
@@ -229,8 +230,8 @@ test('a switch stays busy until it is written and looks once more right before t
     assert.equal(s.setupBusy, 'saves-preview', name)
     check.resolve()
     await done
-    assert.deepEqual(busy, name === 'none' ? ['saves-preview'] : [], name)
-    assert.equal(s.config.paths.dataDir, { none: 'source', folder: 'B' }[name] ?? 'A', name)
+    assert.deepEqual(busy, ['none', 'tab'].includes(name) ? ['saves-preview'] : [], name)
+    assert.equal(s.config.paths.dataDir, { none: 'source', tab: 'source', folder: 'B' }[name] ?? 'A', name)
     assert.equal(s.setupBusy, null, name)
   }
 })
@@ -365,8 +366,8 @@ test('discovery ignores the active directory, isolates read errors and preserves
   assert.equal(s.requests.length, 1)
 })
 
-test('changing paths, switching tabs, cancellation and double-clicks cannot approve an import', async () => {
-  for (const reason of ['path', 'tab', 'cancel', 'running']) {
+test('changing paths, starting the game, cancellation and double-clicks cannot approve an import', async () => {
+  for (const reason of ['path', 'cancel', 'running']) {
     const s = fixture()
     const decision = Promise.withResolvers()
     s.confirmSaveImport = () => decision.promise
@@ -377,7 +378,6 @@ test('changing paths, switching tabs, cancellation and double-clicks cannot appr
     assert.equal(s.setupBusy, 'saves-preview')
     await s.runAction('saves-import', button)
     if (reason === 'path') s.config.paths.dataDir = 'B'
-    if (reason === 'tab') s.tab = 'System'
     if (reason === 'running') s.process = { active: true }
     decision.resolve(reason !== 'cancel')
     await done

@@ -2,6 +2,10 @@
 use super::*;
 use serde::de::DeserializeOwned;
 
+/// Says in the launcher's bytes which release it is.
+/// `scripts/build-release.ps1` checks that it is there.
+static RELEASE_MARK: &str = concat!("VODKA-RELEASE:", env!("CARGO_PKG_VERSION"), ";");
+
 // v0.4.15 introduced the shared launcher/core build stamp.
 const FIRST_PAIRED_BUILD: &str = "0.4.15";
 
@@ -113,6 +117,8 @@ fn info(source: Source, release: GitHubRelease, requested: Option<&str>) -> Resu
 }
 
 pub(super) fn release(source: Source, tag: Option<&str>) -> Result<UpdateInfo> {
+    // Used, so that the linker keeps it in one piece.
+    std::hint::black_box(RELEASE_MARK);
     let suffix = match tag {
         Some(tag) => {
             ensure!(stable(tag).is_some(), "Invalid release tag");

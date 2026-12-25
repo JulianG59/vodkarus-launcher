@@ -155,6 +155,7 @@ fn portable_launch(json: &str) -> Result<LaunchOptions> {
         "gpuCrashAuto",
         "gameDisplay",
         "gameDisplayName",
+        "customEnv",
     ] {
         fields.remove(local_key);
     }
@@ -499,7 +500,7 @@ pub(crate) fn export(config: Config, path: &Path) -> Result<()> {
     })?;
     // Older launchers reject unknown keys even when set to local defaults.
     if let Some(launch) = file["launch"].as_object_mut() {
-        for key in ["steadierSound", "gpuCrashAuto", "gameDisplay", "gameDisplayName"] {
+        for key in ["steadierSound", "gpuCrashAuto", "gameDisplay", "gameDisplayName", "customEnv"] {
             launch.remove(key);
         }
         if launch.get("rrPreset").and_then(Value::as_str) == Some("auto") {
@@ -846,7 +847,7 @@ mod tests {
         let file: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
         assert_eq!(file["name"], "Default");
         let mut launch = serde_json::to_value(crate::config::LaunchOptions::default()).unwrap();
-        for key in ["steadierSound", "gpuCrashAuto", "gameDisplay", "gameDisplayName"] {
+        for key in ["steadierSound", "gpuCrashAuto", "gameDisplay", "gameDisplayName", "customEnv"] {
             assert!(launch.as_object_mut().unwrap().remove(key).is_some());
         }
         assert_eq!(launch.as_object_mut().unwrap().remove("rrPreset").unwrap(), "auto");
@@ -937,6 +938,7 @@ mod tests {
         config.launch.disable_native_mods = true;
         config.launch.auto_minimize = false;
         config.launch.steadier_sound = true;
+        config.launch.custom_env = "LARP_X=1".into();
         config.launch.auto_runtimes = false;
         config.launch.gpu_crash_diagnostics = true;
         config.launch.gpu_crash_auto = false;
@@ -967,6 +969,9 @@ mod tests {
         assert_eq!(shared["launch"].get("gpuCrashAuto"), None);
         assert_eq!(shared["launch"].get("gameDisplay"), None);
         assert_eq!(shared["launch"].get("gameDisplayName"), None);
+        // Variables could name files to load: a shared profile neither carries nor sets them.
+        assert_eq!(shared["launch"].get("customEnv"), None);
+        shared["launch"]["customEnv"] = "LARP_SDL_PATH=Z:\\untrusted".into();
         shared["launch"]["mfgUnlocker"] = serde_json::json!("Z:\\untrusted.dll");
         shared["launch"]["ultimateEdition"] = false.into();
         shared["launch"]["viceCityPack"] = false.into();
@@ -985,6 +990,7 @@ mod tests {
         assert!(config.launch.ultimate_edition && config.launch.vice_city_pack);
         assert_eq!(config.launch.game_language, "fr-FR");
         assert!(config.launch.steadier_sound);
+        assert_eq!(config.launch.custom_env, "LARP_X=1");
         assert!(!config.launch.auto_runtimes && !config.launch.gpu_crash_auto);
         assert!(config.launch.disable_native_mods && !config.launch.auto_minimize && config.launch.gpu_crash_diagnostics);
         assert!(
@@ -1009,6 +1015,7 @@ mod tests {
         assert!(config.launch.ultimate_edition && config.launch.vice_city_pack);
         assert_eq!(config.launch.game_language, "fr-FR");
         assert!(config.launch.steadier_sound);
+        assert_eq!(config.launch.custom_env, "LARP_X=1");
         assert!(!config.launch.auto_runtimes && !config.launch.gpu_crash_auto);
         assert!(config.launch.disable_native_mods && !config.launch.auto_minimize && config.launch.gpu_crash_diagnostics);
         assert_eq!(Config::load(base).unwrap().active_profile, "Default");
@@ -1402,8 +1409,19 @@ mod tests {
             r#"{"name":"New","launch":{},"settings":{"frame_rate":"60"}}"#,
         )
         .unwrap();
-        let error = edit(&file, config, Action::Import(file.clone())).unwrap_err();
-        assert!(error.to_string().contains("Creating"), "{error:#}");
+        // Reading the config finds nothing there, and writing it fails.
+        #[cfg(windows)]
+        let locked = file.clone();
+        #[cfg(unix)]
+        let locked = {
+            use std::os::unix::fs::PermissionsExt;
+            let dir = base.join("locked");
+            fs::create_dir(&dir).unwrap();
+            fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+            dir
+        };
+        let error = edit(&locked, config, Action::Import(file.clone())).unwrap_err();
+        assert!(format!("{error:#}").contains(&locked.display().to_string()), "{error:#}");
         assert!(!ini.exists());
     }
 
@@ -1411,7 +1429,10 @@ mod tests {
     /// the launcher write them.
     fn controller_section() -> String {
         let mut text = "[controller]\n; mine\n".to_owned();
-        for def in settings::SETTINGS.iter().filter(|def| !def.in_profiles()) {
+        for def in settings::SETTINGS
+            .iter()
+            .filter(|def| !def.in_profiles() && def.key.starts_with("controller_"))
+        {
             let default = def.target.layer_default();
             let choice = def.choices.iter().find(|c| Some(c.text) != default).unwrap();
             text.push_str(&format!("{} = {}\n", def.key, choice.text));

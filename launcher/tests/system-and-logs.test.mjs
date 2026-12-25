@@ -33,26 +33,20 @@ test('Ctrl/Cmd+F and K switch from Logs and focus search before ordinary row sho
   }
 })
 
-test('changing or clearing a filter resets both scroll containers after redraw', async () => {
-  const elements = { canvas: {}, 'settings-scroll': {} }
+test('changing or clearing a filter goes back to the start of Settings after the redraw', async () => {
+  const calls = []
   const app = fixture(['runAction', 'redrawFilteredSettings'], {
-    el: id => elements[id],
-    drawSettingsTabContent() {
-      elements.canvas.scrollTop = 14
-      elements['settings-scroll'].scrollTop = 620
-    },
+    el() {}, drawSettingsTabContent: () => calls.push('draw'), backToTop: () => calls.push('top'),
   })
-  for (const action of ['changed-filter', 'clear-search']) {
-    await app.runAction(action)
-    assert.equal(elements.canvas.scrollTop, 0)
-    assert.equal(elements['settings-scroll'].scrollTop, 0)
-  }
+  for (const action of ['changed-filter', 'clear-search']) await app.runAction(action)
+  assert.deepEqual(calls, ['draw', 'top', 'draw', 'top'])
 })
 
 test('Updates opens above its trigger in the bottom bar, starts at its edge and stays within the resized viewport in either direction', () => {
   const anchor = { left: 660, right: 930, top: 375, bottom: 415 }
   const menu = { style: {}, matches: () => true, getBoundingClientRect: () => ({ width: 300, height: 150 }) }
-  const app = fixture(['positionUpdateMenu'], {
+  const app = fixture(['positionUpdateMenu', 'placeMenu', 'menuOpener', 'noteMenuOpener'], {
+    opener: null,
     document: { documentElement: { dir: 'ltr' } }, window: { innerWidth: 1040, innerHeight: 700 },
     el: id => id === 'update-menu' ? menu : { getBoundingClientRect: () => anchor },
   })
@@ -69,4 +63,9 @@ test('Updates opens above its trigger in the bottom bar, starts at its edge and 
   anchor.right = 540
   app.positionUpdateMenu()
   assert.equal(menu.style.left, '235px')
+  // Play has a button of its own for the same menu.
+  const own = { isConnected: true, getAttribute: () => 'update-menu', getBoundingClientRect: () => ({ left: 100, right: 420, top: 300, bottom: 340 }) }
+  app.noteMenuOpener({ closest: () => own })
+  app.positionUpdateMenu()
+  assert.deepEqual(menu.style, { left: '120px', top: '144px' })
 })

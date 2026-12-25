@@ -169,7 +169,7 @@ pub(super) fn poll_at(s: &mut State, held: u32, anything: bool, raw_vks: &[u8], 
         dirty |= mouse::poll(s, pointer::take(), now);
     }
     if s.menu.open {
-        if s.menu.pending.as_ref().is_some_and(|p| now >= p.due) {
+        if s.menu.pending.as_ref().and_then(|p| p.due).is_some_and(|due| now >= due) {
             change::flush(s);
             dirty = true;
         }

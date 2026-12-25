@@ -670,6 +670,16 @@ fn pad_settings_and_f7_still_work_without_mouse_and_keyboard() {
         assert_eq!(crate::firstperson::on(), on);
         assert!(!poll(&mut s, 0, false, &[]));
     }
+    // Off and back, F7 keeps the view chosen last: here only in vehicles, so on foot nothing shows.
+    let view = s.opts.iter().position(|o| o.def.key == "first_person").unwrap();
+    change::change(&mut s, view, Some(2));
+    for (pick, text) in [(0, "off"), (2, "vehicles"), (0, "off")] {
+        assert!(!poll(&mut s, FIRST_PERSON, true, &[]));
+        assert!(!poll(&mut s, 0, false, &[]));
+        assert_eq!(s.opts[view].wanted, Some(pick));
+        assert!(!crate::firstperson::on());
+        assert!(std::fs::read_to_string(&s.path).unwrap().contains(&format!("first_person = {text}")));
+    }
     assert!(std::fs::read_to_string(&s.path).unwrap().contains("; keep"));
     std::fs::remove_file(s.path).unwrap();
 }
@@ -1217,7 +1227,7 @@ fn settings_mouse_clicks_the_displayed_switch_and_scrolls_both_ways() {
     let mut s = menu_with_options();
     s.path = std::env::temp_dir().join(format!("larp-menu-click-{}.ini", std::process::id()));
     std::fs::write(&s.path, "").unwrap();
-    let switch = Item::Option("first_person");
+    let switch = Item::Option("hdr");
     select(&mut s, Tab::Display, switch);
     let view = s.menu.shown.as_ref().unwrap();
     let row = view.selected;
@@ -1233,7 +1243,7 @@ fn settings_mouse_clicks_the_displayed_switch_and_scrolls_both_ways() {
     let click = Pointer { pressed: true, released: true, ..Pointer::default() };
     assert!(mouse::handle(&mut s, click, at, now));
     change::flush(&mut s);
-    assert!(std::fs::read_to_string(&s.path).unwrap().contains("first_person = on"));
+    assert!(std::fs::read_to_string(&s.path).unwrap().contains("hdr = on"));
     let mut view = view::build(&mut s);
     view.scroll = 0.0;
     let step = view.scroll_most().min(100.0);
@@ -1257,16 +1267,16 @@ fn a_setting_that_only_appeared_is_not_edited_when_the_change_before_it_is_not_s
     let parent = std::env::temp_dir().join(format!("larp-menu-unsaved-{}", std::process::id()));
     std::fs::write(&parent, "").unwrap();
     s.path = parent.join("settings.ini"); // A file as its parent: no save succeeds.
-    let (switch, fov) = (Item::Option("first_person"), Item::Option("first_person_fov"));
-    select(&mut s, Tab::Display, switch);
-    press(&mut s, CONFIRM);
+    let (view_row, fov) = (Item::Option("first_person"), Item::Option("first_person_fov"));
+    select(&mut s, Tab::Display, view_row);
+    press(&mut s, RIGHT);
     let i = s.menu.items.iter().position(|&i| i == Some(fov)).unwrap();
     let view = s.menu.shown.as_ref().unwrap();
     let at = (0..640).map(|y| Point::new(560.0, y as f32))
         .find(|&p| matches!(view.target(p), Some(Target::Slider(row, _)) if row == i)).unwrap();
     let click = Pointer { down: true, pressed: true, moved: true, ..Pointer::default() };
     assert!(mouse::handle(&mut s, click, at, Instant::now()));
-    assert_eq!(s.menu.selected(), Some(switch));
+    assert_eq!(s.menu.selected(), Some(view_row));
     assert!(s.menu.status.as_ref().unwrap().problem);
     assert!(s.menu.pending.is_none() && s.menu.drag.is_none());
     assert_eq!(first_person_fov(), None);
@@ -1464,7 +1474,8 @@ fn panel_edits_preview_before_save_round_trip_and_reset() {
     let now = Instant::now();
     for (key, action, saved, expected) in [
         ("panel_position", Action::Step(1), "top-right", (TopRight, 100, 80)),
-        ("panel_position", Action::Fraction(1.0), "bottom-right", (BottomRight, 100, 80)),
+        ("panel_position", Action::Fraction(0.8), "top-center", (TopCenter, 100, 80)),
+        ("panel_position", Action::Fraction(1.0), "bottom-center", (BottomCenter, 100, 80)),
         ("menu_scale", Action::Fraction(0.125), "80%", (TopLeft, 80, 80)),
         ("menu_scale", Action::Fraction(1.0), "115%", (TopLeft, 115, 80)),
         ("overlay_opacity", Action::Fraction(0.0), "40%", (TopLeft, 100, 40)),
@@ -1519,6 +1530,70 @@ fn overlay_environment_overrides_are_fixed_and_leave_the_file_alone() {
     assert_eq!(overlay::menu_scale(), 85);
     assert_eq!(overlay::overlay_opacity(), 55);
     assert_eq!(s.file.text(), text);
+}
+
+#[test]
+fn another_upscaler_waits_for_enter() {
+    if !isolated(&[]) { return }
+    let mut s = menu_with_options();
+    s.path = std::env::temp_dir().join(format!("larp-upscaler-enter-{}.ini", std::process::id()));
+    let text = "[picture]\nupscaler = dlss\n";
+    std::fs::write(&s.path, text).unwrap();
+    s.file = file::File::parse(text);
+    s.opts = crate::settings::options(&s.path, &s.file);
+    s.opts.iter_mut().for_each(|opt| opt.env = None);
+    let item = Item::Option("upscaler");
+    let saved = |s: &State| std::fs::read_to_string(&s.path).unwrap();
+    let row = |s: &State| {
+        let v = s.menu.shown.as_ref().unwrap();
+        let Row::Setting(row) = &v.rows[v.selected] else { panic!() };
+        let Control::Stepper { value, .. } = &row.control else { panic!("{:?}", row.control) };
+        (value.clone(), row.tag.as_ref().map(|t| t.text.clone()), v.rows.len())
+    };
+    select(&mut s, Tab::Graphics, item);
+    let before = row(&s);
+    assert_eq!((before.0.as_str(), &before.1), ("DLSS", &None));
+
+    // An arrow only shows the choice, however long it stays there.
+    press(&mut s, RIGHT);
+    assert_eq!(row(&s), ("FSR".into(), Some("Not applied".into()), before.2), "and no other row changes");
+    let status = s.menu.shown.as_ref().unwrap().status.as_ref().unwrap().text.clone();
+    assert!(status.contains("Enter") && status.ends_with("switch to FSR."), "{status}");
+    let later = Instant::now() + Duration::from_secs(60);
+    input::poll_at(&mut s, 0, false, &[], later);
+    assert_eq!(saved(&s), text);
+
+    // Back at the choice in use there is nothing to confirm.
+    press(&mut s, LEFT);
+    assert!(s.menu.pending.is_none());
+    assert_eq!(row(&s), before);
+
+    // Going on, to another row, page or out of the menu, drops it.
+    for leave in [DOWN, NEXT_PAGE, BACK, TOGGLE] {
+        press(&mut s, RIGHT);
+        assert!(s.menu.unconfirmed().is_some());
+        let now = Instant::now();
+        input::poll_at(&mut s, leave, true, &[], now);
+        input::poll_at(&mut s, 0, false, &[], now);
+        assert!(s.menu.pending.is_none(), "{leave:#x}");
+        assert_eq!(saved(&s), text, "{leave:#x}");
+        s.menu.open = true;
+        select(&mut s, Tab::Graphics, item);
+        assert_eq!(row(&s).0, "DLSS");
+    }
+
+    press(&mut s, RIGHT);
+    press(&mut s, CONFIRM);
+    assert!(saved(&s).contains("upscaler = fsr"));
+    assert!(s.menu.pending.is_none());
+    assert_ne!(row(&s).1.as_deref(), Some("Not applied"));
+    // Enter with nothing to confirm does nothing, and other settings still go by themselves.
+    press(&mut s, CONFIRM);
+    assert!(saved(&s).contains("upscaler = fsr"));
+    select(&mut s, Tab::Graphics, Item::Option("upscaler_mode"));
+    press(&mut s, RIGHT);
+    assert!(s.menu.unconfirmed().is_none() && s.menu.pending.as_ref().unwrap().due.is_some());
+    std::fs::remove_file(&s.path).unwrap();
 }
 
 #[test]

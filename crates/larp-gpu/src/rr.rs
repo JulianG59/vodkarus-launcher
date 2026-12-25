@@ -108,15 +108,9 @@ impl Noted {
 }
 
 fn env_flag(name: &str) -> Option<bool> {
-    let v = std::env::var(name).ok()?;
-    let t = v.trim();
-    if t.eq_ignore_ascii_case("1") || t.eq_ignore_ascii_case("on") || t.eq_ignore_ascii_case("true") {
-        Some(true)
-    } else if t.eq_ignore_ascii_case("0") || t.eq_ignore_ascii_case("off") || t.eq_ignore_ascii_case("false") {
-        Some(false)
-    } else {
-        None
-    }
+    let value = std::env::var(name).ok();
+    let on = larp_core::switch::is_on(value.as_deref());
+    (on || larp_core::switch::is_off(value.as_deref())).then_some(on)
 }
 
 pub fn ask(on: Option<bool>) {

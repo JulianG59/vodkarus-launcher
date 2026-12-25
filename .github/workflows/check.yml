@@ -7,6 +7,7 @@ on:
       - '.github/ISSUE_TEMPLATE/**'
       - '.github/assets/**'
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -17,6 +18,10 @@ concurrency:
 
 jobs:
   check:
+    strategy:
+      fail-fast: false
+      matrix:
+        scope: [Runtime, Launcher]
     runs-on: windows-2025
     timeout-minutes: 45
     defaults:
@@ -27,15 +32,19 @@ jobs:
         with:
           persist-credentials: false
       - name: Check packaging with temporary release files
+        if: matrix.scope == 'Runtime'
         run: .\scripts\tests\build-release.ps1
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: Check issue attachment handling offline
-        run: node --test scripts/tests/issue-logs.test.mjs
-      - name: Check the anti-malware comment guard offline
-        run: node --test scripts/tests/anti-malware.test.mjs
       - name: Install pnpm
         run: npm install --global pnpm@11.21.0
-      - name: Check runtime and launcher
-        run: .\scripts\check.ps1
+      # crates/larp-gpu/build.rs never downloads; this gives it the FidelityFX SDK files.
+      - name: Fetch FidelityFX SDK sources
+        run: .\scripts\fetch-ffx.ps1
+      - name: Check ${{ matrix.scope }}
+        run: .\scripts\check.ps1 -Scope ${{ matrix.scope }} -Hosted
+        env:
+          # The default is a short 8.3 path, which some tests refuse.
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}

@@ -20,7 +20,7 @@ use tauri::{State, async_runtime};
 
 // The repository disables blank issues. Use the bug form's actual field IDs.
 pub(crate) const ISSUE_URL: &str = concat!(
-    "https://github.com/skuza-oss/vodka/issues/new?template=bug_report.yml",
+    "https://github.com/JulianG59/vodkarus-launcher/issues/new?template=bug_report.yml",
     "&title=The%20game%20closed%20unexpectedly",
     "&what=The%20game%20closed%20unexpectedly.%20See%20diagnostics%20below.",
     "&logs=Review%20and%20paste%20the%20copied%20diagnostics%20here."
@@ -28,6 +28,8 @@ pub(crate) const ISSUE_URL: &str = concat!(
 
 const MAX_LINES: usize = 100;
 const MAX_LINE_BYTES: usize = 4096;
+// The core's own last words, such as why the graphics device was removed.
+const FAILURE_LINE_BYTES: usize = 8 * 1024;
 const SOURCE_BYTES: usize = 12 * 1024;
 const REPORT_BYTES: usize = 48 * 1024;
 // A snapshot holds allow-listed choices only. Cap it anyway.
@@ -234,11 +236,7 @@ impl History {
                 lines.pop_front();
             }
             let line = event.line;
-            let text = if line.text.len() > MAX_LINE_BYTES {
-                "[oversized line omitted]"
-            } else {
-                &line.text
-            };
+            let text = shortened(&line.text);
             lines.push_back((attempt, format!("[{}] {text}", line.source)));
         }
     }
@@ -288,6 +286,30 @@ impl History {
                 let _ = writeln!(report, "{line}");
             }
         }
+    }
+}
+
+/// A line as it is kept. A long one is cut between two of its parts, never
+/// inside one: half a path would get past the redaction. One without parts is
+/// left out.
+fn shortened(text: &str) -> std::borrow::Cow<'_, str> {
+    use std::borrow::Cow;
+    let most = if text.starts_with("larp: ") {
+        FAILURE_LINE_BYTES
+    } else {
+        MAX_LINE_BYTES
+    };
+    if text.len() <= most {
+        return Cow::Borrowed(text);
+    }
+    let head = &text[..text.floor_char_boundary(most)];
+    match head.rfind("; ").or_else(|| head.rfind(", ")) {
+        Some(end) => Cow::Owned(format!(
+            "{} [the other {} bytes of this line left out]",
+            &text[..end],
+            text.len() - end
+        )),
+        None => Cow::Borrowed("[oversized line omitted]"),
     }
 }
 

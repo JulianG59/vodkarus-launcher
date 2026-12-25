@@ -50,6 +50,7 @@ fn measure(hw: &Hardware, config: &Config, values: &Values, observed: i64) -> Co
         "default" => crate::hardware::auto_output(
             &opt.console,
             opt.ultrawide,
+            crate::hardware::ultrawide_size(&config.paths.larp_exe),
             hw.display_width.zip(hw.display_height),
         ),
         other => other.into(),
@@ -282,6 +283,30 @@ mod tests {
         let auto = evaluate_config_fit(&hw, &config, &Values::new());
         config.launch.resolution = "1920x1080".into();
         assert_eq!(auto, evaluate_config_fit(&hw, &config, &Values::new()));
+    }
+
+    #[test]
+    fn auto_ultrawide_budgets_the_size_in_its_options_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("ultrawide");
+        std::fs::create_dir(&folder).unwrap();
+        let mut hw = adapter("GeForce RTX 3080", 10.0);
+        (hw.display_width, hw.display_height) = (Some(3840), Some(2160));
+        let mut config = Config::default();
+        config.paths.larp_exe = dir.path().join("vodkarus.exe");
+        config.launch.console = "series-x".into();
+        for (text, ultrawide, output) in [
+            ("res_x = 2176\nres_y = 1224\n", true, "2176x1224"),
+            ("res_x = 2176\nres_y =\n", true, "3840x2160"),
+            ("res_x = 2176\nres_y = 1224\n", false, "3840x2160"),
+        ] {
+            std::fs::write(folder.join("uw-options.ini"), text).unwrap();
+            config.launch.ultrawide = ultrawide;
+            config.launch.resolution = "default".into();
+            let auto = evaluate_config_fit(&hw, &config, &Values::new());
+            config.launch.resolution = output.into();
+            assert_eq!(auto, evaluate_config_fit(&hw, &config, &Values::new()), "{text}");
+        }
     }
 
     #[test]

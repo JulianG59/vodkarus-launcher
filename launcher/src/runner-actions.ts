@@ -100,9 +100,9 @@ async function commitRunner(key: string, value: string): Promise<void> {
     if (saved && path && field) field.title = value || field.getAttribute('placeholder') || ''
     if (saved && key === 'runner' && (state.tab === 'Play' || state.tab === 'System')) {
       const focused = document.activeElement === dropdownTarget(field)
-      views.renderPane()
+      views.renderPane('Play', 'System')
       if (focused && document.activeElement === document.body) dropdownTarget(document.getElementById('runner-runner'))?.focus({ preventScroll: true })
-    } else if (state.tab === 'Settings' && pin) {
+    } else if (pin) {
       if (state.search || state.changedOnly) views.refreshSettingsViewPreservingFocus()
       else syncSettingsCounts()
     }

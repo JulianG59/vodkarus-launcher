@@ -73,12 +73,11 @@ fn definitions() -> impl Iterator<Item = &'static Setting> {
     SETTINGS.iter().chain(panels::EXTRA)
 }
 
+/// The frame rate limit with none chosen ([`Setting::layer_default`]).
+const DEFAULT_FRAME_RATE: f64 = 60.0;
+
 fn layer_default(def: &Setting) -> Option<&'static str> {
-    match def.key {
-        "panel_position" => Some("top-left"),
-        "overlay_opacity" => Some("80%"),
-        _ => def.target.layer_default(),
-    }
+    def.layer_default()
 }
 
 // Adapted from larp-more-better v0.8.0 b72e757d06 (GPL-3.0-or-later).
@@ -109,6 +108,8 @@ impl Opt {
             .as_ref()
             .map(|e| e.1)
             .or_else(|| self.running.map(|i| self.def.choices[i].value))
+            // The title's own limit is 30. Many players took that for a slow PC.
+            .or_else(|| (self.def.key == "frame_rate").then_some(DEFAULT_FRAME_RATE))
     }
 
     // A live block may already contain our zero from native TAAU. Use
@@ -399,12 +400,12 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         },
         // One of the title's sizes, by its text (`2560x1440`).
         Target::OutputSize { .. } => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
-        // The levels down, 0 to 2 (0 or 1 for a switch), or one of the
-        // option's own values.
+        // The levels down or the view, 0 to 2, or one of the option's own
+        // values.
         Target::TextureDetail | Target::FirstPerson => match text.trim() {
             "0" => Some(0.0),
             "1" => Some(1.0),
-            "2" if s.target == Target::TextureDetail => Some(2.0),
+            "2" => Some(2.0),
             t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
         },
         Target::TextureSharpness => larp_gpu::parse_texture_sharpness(&text).map(f64::from),
@@ -413,6 +414,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         | Target::Hdr
         | Target::FramePacing
         | Target::AnisotropicFiltering
+        | Target::ShadowSmoothing
         | Target::FullReflections
         | Target::RawReflections => {
             match text.trim().to_ascii_lowercase().as_str() {
@@ -537,9 +539,10 @@ fn ours(def: &Setting, value: Option<f64>) {
         // Read once, with the first sampler and with the device.
         Target::TextureSharpness => larp_gpu::ask_texture_sharpness(value.unwrap_or(0.0) as u32),
         Target::AnisotropicFiltering => larp_gpu::ask_aniso16(value != Some(0.0)),
+        Target::ShadowSmoothing => larp_gpu::shader_replace::ask_smooth_shadows(value != Some(0.0)),
         Target::FullReflections => FULL_REFLECTIONS.store(value == Some(1.0), Ordering::Relaxed),
         Target::RawReflections => larp_gpu::rrraw::ask(value == Some(1.0)),
-        Target::FirstPerson => crate::firstperson::set(value == Some(1.0)),
+        Target::FirstPerson => crate::firstperson::set(crate::firstperson::View::from_value(value)),
         Target::FirstPersonFov => FIRST_PERSON_FOV.store(value.unwrap_or(0.0) as u8, Ordering::Relaxed),
         // Read once, at the first translation; the aim vignette by `apps/larp` through
         // [`screen_effect_kept`].
@@ -640,6 +643,7 @@ fn ours_status(def: &Setting) -> String {
         | Target::FramePacing
         | Target::TextureSharpness
         | Target::AnisotropicFiltering
+        | Target::ShadowSmoothing
         | Target::FullReflections
         | Target::ScreenEffect(_)
         | Target::DrawScale
@@ -740,12 +744,13 @@ pub fn prepare_options(path: &Path) {
     });
     let file = file::File::parse(text.as_deref().unwrap_or_default());
     for o in options(path, &file) {
-        // The sharpness chooses between a program and its replacement. The last three decide
+        // The sharpness and the smoothing choose a program's replacement. The last three decide
         // together whether the game runs with raw reflections, which leave one replacement out.
         if matches!(
             o.def.target,
             Target::ScreenEffect(_)
                 | Target::AnisotropicFiltering
+                | Target::ShadowSmoothing
                 | Target::TextureSharpness
                 | Target::Upscaler
                 | Target::RayReconstruction
@@ -1134,6 +1139,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::TextureDetail
             | Target::TextureSharpness
             | Target::AnisotropicFiltering
+            | Target::ShadowSmoothing
             | Target::FullReflections
             | Target::RawReflections
             | Target::FirstPerson
@@ -1197,6 +1203,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::TextureDetail
             | Target::TextureSharpness
             | Target::AnisotropicFiltering
+            | Target::ShadowSmoothing
             | Target::FullReflections
             | Target::RawReflections
             | Target::FirstPerson
@@ -2241,7 +2248,11 @@ mod tests {
         rate.env = None;
         rate.title = Some(40.0);
         rate.running = parse(rate.def, "default").unwrap();
-        assert_eq!(rate.written(), None);
+        // None chosen is ours, not the title's.
+        assert_eq!(rate.written(), Some(60.0));
+        assert_eq!(rate.block_value(false, rate.title), Some(60.0));
+        assert_eq!(rate.def.layer_default(), Some("60"));
+        assert_eq!(rate.text(None), "default (60)");
         assert_eq!(rate.title, Some(40.0));
     }
 

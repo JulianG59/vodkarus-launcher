@@ -17,6 +17,16 @@ Include the separate 10 to 30 second window for `city-cpu-night`. Investigate
 review flags alongside FPS and hitch rates. Calibrate hard limits only after
 repeated matched controls.
 
+## Diagnose CPU use by thread
+
+Set `LARP_LOG_THREAD_CPU=1` before launch and open the full performance overlay.
+Keep it open for at least two samples on each route. About once per second,
+`full overlay: thread CPU time` reports the interval in milliseconds, the number
+of active threads and up to 16 pairs of thread ID and CPU time in 100 ns units,
+busiest first. Divide the tick count by 10,000 to get milliseconds. Only threads
+from this process present in both samples contribute. Reopening the full panel
+starts a new interval. Use these logs for diagnosis outside scored passes.
+
 ## Interpret carefully
 
 Line up timestamps across captures, including time zones and process age. A long interval in GPU wait can reflect missing submissions. CPU busy in a presentation trace can include elapsed time while descheduled. Host counters may overlap. Avoid adding them or diagnosing a cause from coincidence.

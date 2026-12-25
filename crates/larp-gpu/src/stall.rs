@@ -520,8 +520,13 @@ fn report(why: &str, probing_driver_cache: bool) -> (String, Vec<String>) {
         let thread = s.thread.load(Relaxed);
         let arg = s.arg.load(Relaxed);
         let at = format!("at {arg:#x}");
+        let reason = if what == Doing::LineWait {
+            format!(" ({})", crate::host::relay_reason(arg as usize))
+        } else {
+            String::new()
+        };
         lines.push(format!(
-            "thread {thread} \"{}\": {what:?} {at} for {} ms",
+            "thread {thread} \"{}\": {what:?} {at} for {} ms{reason}",
             name_of(thread),
             now.saturating_sub(s.since.load(Relaxed))
         ));

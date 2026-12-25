@@ -1,6 +1,6 @@
 html, body {
   margin: 0;
-  background: #0c0b0a;
+  background: #2a0f45;
 }
 
 .boot-splash {
@@ -9,7 +9,7 @@ html, body {
   z-index: 9999;
   display: grid;
   place-items: center;
-  background: linear-gradient(180deg, var(--bg-elevated, #141210), var(--bg, #0c0b0a) 55%);
+  background: linear-gradient(var(--sky-top, #5b2180), var(--sky-mid, #e8437f) 58%, var(--sky-low, #ff9150) 88%, var(--sky-end, #ffc765));
   opacity: 1;
 }
 
@@ -24,19 +24,18 @@ html, body {
 
 .boot-splash-mark {
   display: block;
-  width: 124px;
-  height: 124px;
-  aspect-ratio: 360 / 363;
+  width: 132px;
+  height: 132px;
 }
 
 .boot-splash-word {
-  font: italic 900 34px/1 Archivo, system-ui, sans-serif;
-  letter-spacing: 0.04em;
-  color: var(--fg, #f5f2ee);
+  font: 800 34px/1 var(--font-display, system-ui, sans-serif);
+  letter-spacing: -0.01em;
+  color: var(--day, #fff4e8);
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .boot-splash:not(.is-playing) .dawn-sky,
+  .boot-splash:not(.is-playing) .boot-splash-mark,
   .boot-splash:not(.is-playing) .boot-splash-word {
     opacity: 0;
   }

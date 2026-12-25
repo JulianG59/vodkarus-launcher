@@ -2,11 +2,11 @@
 
 VODKA uses NVIDIA NGX directly for Frame Warp. It looks for the optional `nvngx_latewarp.dll` at startup (available as a 1-click SHA-256-verified download in the launcher under **System → Runtimes**, or via `scripts/get-runtimes.ps1 -Components DLSSLATEWARP`). The Streamline Latewarp bridge is unnecessary.
 
-Frame Warp stays off by default. Turn it on with `frame_warp = on` in `settings.ini` or use **F10 → Graphics → Reflex Frame Warp** while playing. It needs an NVIDIA RTX GPU, `nvngx_latewarp.dll` in `dlss/` or `streamline/` (or beside `vodkarus.exe`) and an active upscaler. It works alone and, experimentally, with DLSS Frame Generation. FSR and XeSS frame generation take no distortion field, so the warp pauses while either runs. **F10 → Advanced → Frame Warp reach** (`frame_warp_reach`, 1.0 to 4.0 degrees, default 1.9) caps the turn per frame before the third-person, vehicle, frame-rate and zoom limits. Values above 1.9 leave NGX's clean single-pass gather kernel and can smear screen edges.
+Frame Warp stays off by default. Turn it on with `frame_warp = on` in `settings.ini` or use **F10 → Graphics → Reflex Frame Warp** while playing. It needs an NVIDIA RTX GPU, `nvngx_latewarp.dll` in `dlss/` or `streamline/` (or beside `vodka-continued.exe`) and an active upscaler. It works alone and, experimentally, with DLSS Frame Generation. FSR and XeSS frame generation take no distortion field, so the warp pauses while either runs. **F10 → Advanced → Frame Warp reach** (`frame_warp_reach`, 1.0 to 4.0 degrees, default 1.9) caps the turn per frame before the third-person, vehicle, frame-rate and zoom limits. Values above 1.9 leave NGX's clean single-pass gather kernel and can smear screen edges.
 
 ## Attribution
 
-- The single-plane Frame Warp guard is adapted from [lixonik's work](https://github.com/skuza-oss/vodka/pull/2808).
+- The single-plane Frame Warp guard is adapted from [lixonik's work](https://git.gtahub.st/github/skuza-oss--vodka/pulls/2808).
 - The online axis calibrator and trust gate are ported from `chasmlol/reflex2-framewarp-reshade`.
 - The camera controls, mirrored margins and field experiment adapt [tomk134's fw4 patch](https://github.com/tomk134/vodka-fw/tree/02792df2492a711c77b4903384f251dcb30741f6) for VODKA's presentation path.
 - The stick velocity predictor, the mouse slow-pan smoother, warp timing normalization, the slow-turn fade, the eased calibrator weight and the enabled-mode defaults are adapted from [tomk134/vodka-fw Build 21](https://github.com/tomk134/vodka-fw/blob/0ede3b2/patches/vodka-v0.7.3-framewarp.patch) (commit `0ede3b2`) by tomk134 (`tomgks#1371` on Fluxer). Both tomk134 sources are GPL-3.0-or-later, the same license as VODKA.

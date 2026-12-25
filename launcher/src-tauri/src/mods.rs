@@ -2,6 +2,7 @@
 //! Only rename files discovered in a fresh scan. Never load a mod into the launcher.
 
 pub(crate) mod profiles;
+pub(crate) mod quit_game;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -24,6 +25,8 @@ pub struct ModList {
     pub folders: Vec<ModFolder>,
     pub mods: Vec<ModEntry>,
     pub vise: Option<Vise>,
+    /// Not offered on Linux.
+    pub quit_game: Option<quit_game::QuitGame>,
     pub no_mods: bool,
     pub warnings: Vec<String>,
     pub updates: HashMap<PathBuf, Option<updates::Source>>,
@@ -680,6 +683,7 @@ pub fn list(config: &Config) -> ModList {
     ModList {
         folders,
         mods,
+        quit_game: quit_game::status(vise.as_ref()),
         vise,
         warnings,
         updates: HashMap::new(),

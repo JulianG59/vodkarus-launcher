@@ -17,6 +17,7 @@ import {
   tx,
 } from '../render'
 import { playWhenDone, shadersReady } from '../preparation'
+import { currentFit, fitRange } from '../vram-fit'
 import { ShaderStats } from '../shaderStats'
 import { state } from '../state'
 import { type LogLine, type ProcessKind } from '../types'
@@ -175,7 +176,7 @@ const lastFacts = new WeakMap<HTMLElement, string>()
 function updateFactsBar(): void {
   const bar = el('play-facts')
   if (!bar) return
-  bar.hidden = state.tab !== 'System' || state.subTab !== 'Health'
+  bar.hidden = state.subTab !== 'Health'
   if (bar.hidden) return
   el('health-title')!.textContent = playHeading()[0]
   el('health-note')!.textContent = shadersReady() ? '' : t('Preparing shaders first reduces stutter in new areas.')
@@ -186,7 +187,7 @@ function updateFactsBar(): void {
   }
 }
 
-export function graphicsSummary(): string {
+function graphicsParts(): string[] {
   const profile = activeConsoleProfile()
   const up = settingValue('upscaler')
   const provider = up === 'default' ? (isNvidiaGpu() ? 'dlss' : 'fsr') : up
@@ -196,11 +197,37 @@ export function graphicsSummary(): string {
     provider === 'off' ? 'TAAU' :
       formatChoiceLabel(provider) + ' ' + formatChoiceLabel(mode === 'default' ? defaultUpscalerMode(state.config.launch.console) : mode),
     formatChoiceLabel(outputSize(state.config.launch.console, state.config.launch.resolution, state.hardware, state.config.launch.ultrawide)),
-  ].join(listSeparator())
+  ]
+}
+
+export function graphicsSummary(): string {
+  return graphicsParts().join(listSeparator())
+}
+
+/** What a Play click would start, under the view. */
+export function updateHomeFacts(): void {
+  const host = el('home-facts')
+  if (!host) return
+  const [profile, upscaling, output] = graphicsParts()
+  const fit = currentFit()
+  const preparing = state.process?.active && state.process.kind === 'shaders'
+  const facts: [string, string, string?][] = [
+    [t('Graphics'), [profile, upscaling].join(listSeparator())],
+    [t('Display'), [output, ...(settingValue('hdr') === 'on' ? ['HDR'] : [])].join(listSeparator())],
+    [t('Shaders'), preparing ? t('Preparing shaders') : shadersReady() ? t('Ready') : t('Not checked')],
+    ...(fit.budget_gb ? [[t('VRAM'), fitRange(fit), fit.verdict] as [string, string, string]] : []),
+  ]
+  const html = facts.map(([label, value, verdict]) =>
+    `<div${verdict ? ` class="${verdict}"` : ''}><dt>${esc(label)}</dt><dd><bdi>${esc(value)}</bdi></dd></div>`).join('')
+  if (lastFacts.get(host) !== html) {
+    host.innerHTML = html
+    lastFacts.set(host, html)
+  }
+  el('home-hint')!.textContent = t('{0} opens the settings in the game', (state.values.menu_key ?? 'f10').toUpperCase())
 }
 
 function updateQuickGraphics(): void {
-  if (state.tab === 'Settings') views.drawSettingsTabContent()
+  views.drawSettingsTabContent()
   views.updateChrome()
 }
 
@@ -211,7 +238,12 @@ export function launchNotices(): string {
       <div class="callout" id="shader-result" hidden>
         <p class="callout-text" id="shader-result-text" role="status"></p>
         <button type="button" class="btn sm ghost" data-action="dismiss-shader-result">${tx('Dismiss')}</button>
-      </div>
+      </div>`
+}
+
+/** The counters of a running preparation, at the end of Play. */
+export function shaderDrawer(): string {
+  return `
       <div class="shader-drawer" id="shader-drawer" aria-label="${tx('Shader preparation')}" hidden>
         <div class="shader-drawer-top">
           <div class="shader-drawer-title">
@@ -225,13 +257,12 @@ export function launchNotices(): string {
           <div class="shader-counter"><dt>${tx('Pipelines')}</dt><dd id="shader-c-pipelines">—</dd></div>
           <div class="shader-counter"><dt>${tx('Elapsed')}</dt><dd id="shader-c-elapsed">00:00</dd></div>
         </dl>
-      </div>
-
-      `
+      </div>`
 }
 
 const playPage: Page = {
-  render: renderFirstRunSetup, restoreFocus: true, update: updateFirstRunActions,
+  render: () => state.firstRunPending ? renderFirstRunSetup() : `<h1 class="spoken-value">${tx('Play')}</h1>`,
+  restoreFocus: true, update: updateFirstRunActions,
 }
 
 export {

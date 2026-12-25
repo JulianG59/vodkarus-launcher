@@ -96,6 +96,9 @@ pub enum Target {
     /// Whether the title's anisotropic samplers filter at 16x
     /// (`larp_gpu::ask_aniso16`): 0 at its own level, 1 at 16x (default).
     AnisotropicFiltering,
+    /// Whether the ray-traced shadows of lamps get our softer filter
+    /// (`larp_gpu::shader_replace::ask_smooth_shadows`): 0 the console's, 1 ours (default).
+    ShadowSmoothing,
     /// Whether reflections are traced on the full grid at every quality level, as the
     /// title's Ultra does (`apps/larp`, `gi_ultra`): 0 the level's own, 1 the full grid.
     FullReflections,
@@ -189,6 +192,7 @@ impl Target {
             Target::TextureDetail => Some("full"),
             Target::TextureSharpness => Some("sharp"),
             Target::AnisotropicFiltering => Some("on"),
+            Target::ShadowSmoothing => Some("on"),
             Target::FullReflections => Some("off"),
             Target::RawReflections => Some("off"),
             Target::FirstPerson => Some("off"),
@@ -271,6 +275,7 @@ impl Target {
             | Target::TextureDetail
             | Target::TextureSharpness
             | Target::AnisotropicFiltering
+            | Target::ShadowSmoothing
             | Target::FullReflections
             | Target::RawReflections
             | Target::FirstPerson
@@ -699,9 +704,22 @@ impl Setting {
 
     /// Whether a settings profile carries it. The controller's options are
     /// this PC's own, and older launchers refuse a profile with a key they do
-    /// not know.
-    pub const fn in_profiles(&self) -> bool {
-        !matches!(self.page, Page::Controller)
+    /// not know. Overlay position and opacity are newly exposed to the
+    /// launcher and stay out of shared profiles until a release reads them,
+    /// as does the smoothing of lamp shadows.
+    pub fn in_profiles(&self) -> bool {
+        !matches!(self.page, Page::Controller) && !matches!(self.key, "panel_position" | "overlay_opacity" | "shadow_smoothing")
+    }
+
+    /// The default shown for this option: the overlay options share
+    /// [`Target::PanelScale`] but each has its own default.
+    pub fn layer_default(&self) -> Option<&'static str> {
+        match self.key {
+            "panel_position" => Some("top-left"),
+            "overlay_opacity" => Some("80%"),
+            "frame_rate" => Some("60"),
+            _ => self.target.layer_default(),
+        }
     }
 
     /// Whether the option is given at the launch alone, by its environment
@@ -833,6 +851,31 @@ const PANEL_SCALES: &[Choice] = &[
     c("125%", 1.25),
     c("150%", 1.50),
     c("200%", 2.0),
+];
+/// Performance overlay position; values follow `PanelPosition` in `larp-gpu`.
+const PANEL_POSITIONS: &[Choice] = &[
+    c("top-left", 0.0),
+    c("top-right", 1.0),
+    c("bottom-left", 2.0),
+    c("bottom-right", 3.0),
+    c("top-center", 4.0),
+    c("bottom-center", 5.0),
+];
+/// Opacity of the performance overlay, settings and notices.
+const OVERLAY_OPACITIES: &[Choice] = &[
+    c("40%", 0.40),
+    c("45%", 0.45),
+    c("50%", 0.50),
+    c("55%", 0.55),
+    c("60%", 0.60),
+    c("65%", 0.65),
+    c("70%", 0.70),
+    c("75%", 0.75),
+    c("80%", 0.80),
+    c("85%", 0.85),
+    c("90%", 0.90),
+    c("95%", 0.95),
+    c("100%", 1.0),
 ];
 
 /// `perf_alerts`, in the order the launcher and F10 offer them.
@@ -1045,7 +1088,7 @@ pub const SETTINGS: &[Setting] = &[
         // target interval and the game timer's least step from it at
         // every apply.
         target: field(0x660, Kind::U32),
-        choices: &[c("20", 20.0), c("30", 30.0), c("40", 40.0), c("60", 60.0), c("120", 120.0)],
+        choices: &[c("20", 20.0), c("25", 25.0), c("30", 30.0), c("40", 40.0), c("60", 60.0), c("120", 120.0)],
         when: When::Now,
         env: Some("LARP_FRAME_RATE"),
     },
@@ -1319,6 +1362,16 @@ pub const SETTINGS: &[Setting] = &[
         env: Some("LARP_ANISO_16"),
     },
     Setting {
+        key: "shadow_smoothing",
+        page: Page::Picture,
+        label: "Smooth lamp shadows",
+        about: "Softens the grainy edges of ray-traced lamp shadows. Only with Ray-traced local shadows (rt_local_shadows) on Medium or higher. Costs some GPU time.",
+        target: Target::ShadowSmoothing,
+        choices: &[c("off", 0.0), c("on", 1.0)],
+        when: When::Start("the filter's program is chosen once, at start"),
+        env: Some("LARP_SHADOW_SMOOTHING"),
+    },
+    Setting {
         key: "full_reflections",
         page: Page::Picture,
         label: "Full-detail reflections",
@@ -1342,9 +1395,9 @@ pub const SETTINGS: &[Setting] = &[
         key: "first_person",
         page: Page::Picture,
         label: "First-person view",
-        about: "Switches to the character's view on foot and while driving. Game build 1.0.2.1 only.",
+        about: "Switches to the character's view: everywhere, or only in vehicles. Game build 1.0.2.1 only.",
         target: Target::FirstPerson,
-        choices: SWITCH,
+        choices: &[c("off", 0.0), c("on", 1.0), c("vehicles", 2.0)],
         when: When::Now,
         env: Some("LARP_FIRST_PERSON"),
     },
@@ -1614,6 +1667,26 @@ pub const SETTINGS: &[Setting] = &[
 
 
 
+    Setting {
+        key: "panel_position",
+        page: Page::Picture,
+        label: "Performance overlay position",
+        about: "Choose where on the screen to show the performance overlay.",
+        target: Target::PanelScale,
+        choices: PANEL_POSITIONS,
+        when: When::Now,
+        env: Some("LARP_PANEL_POSITION"),
+    },
+    Setting {
+        key: "overlay_opacity",
+        page: Page::Picture,
+        label: "Overlay opacity",
+        about: "Lower values show more of the game behind the performance overlay, settings and notices. Text stays solid.",
+        target: Target::PanelScale,
+        choices: OVERLAY_OPACITIES,
+        when: When::Now,
+        env: Some("LARP_OVERLAY_OPACITY"),
+    },
     Setting {
         key: "left_stick_sensitivity",
         page: Page::Picture,
@@ -2917,7 +2990,7 @@ mod tests {
         assert_eq!(def.target, Target::Field { at: 0x660, kind: Kind::U32 });
         assert_eq!(def.env, Some("LARP_FRAME_RATE"));
         let caps: Vec<_> = def.choices.iter().map(|c| (c.text, c.value)).collect();
-        assert_eq!(caps, [("20", 20.0), ("30", 30.0), ("40", 40.0), ("60", 60.0), ("120", 120.0)]);
+        assert_eq!(caps, [("20", 20.0), ("25", 25.0), ("30", 30.0), ("40", 40.0), ("60", 60.0), ("120", 120.0)]);
         for c in def.choices {
             assert_eq!(c.text.parse::<f64>().unwrap(), c.value);
             assert_eq!(c.value.fract(), 0.0);
@@ -3103,6 +3176,40 @@ mod tests {
             assert_eq!(choice.text, format!("{percent}%"));
             assert_eq!(choice.value, f64::from(percent) / 100.0);
         }
+    }
+
+    #[test]
+    fn panel_position_and_overlay_opacity_are_live_picture_settings() {
+        let position = SETTINGS.iter().find(|s| s.key == "panel_position").unwrap();
+        assert_eq!(position.page, Page::Picture);
+        assert_eq!(position.target, Target::PanelScale);
+        assert_eq!(position.layer_default(), Some("top-left"));
+        assert!(!position.in_profiles());
+        assert_eq!(position.when, When::Now);
+        assert_eq!(position.env, Some("LARP_PANEL_POSITION"));
+        assert!(position.label.len() < 32 && lines(position.about, 74) <= 2);
+        let texts: Vec<&str> = position.choices.iter().map(|c| c.text).collect();
+        assert_eq!(texts, ["top-left", "top-right", "bottom-left", "bottom-right", "top-center", "bottom-center"]);
+        let values: Vec<f64> = position.choices.iter().map(|c| c.value).collect();
+        assert_eq!(values, [0.0, 1.0, 2.0, 3.0, 4.0, 5.0]);
+
+        let opacity = SETTINGS.iter().find(|s| s.key == "overlay_opacity").unwrap();
+        assert_eq!(opacity.page, Page::Picture);
+        assert_eq!(opacity.target, Target::PanelScale);
+        assert_eq!(opacity.layer_default(), Some("80%"));
+        assert!(!opacity.in_profiles());
+        assert_eq!(opacity.when, When::Now);
+        assert_eq!(opacity.env, Some("LARP_OVERLAY_OPACITY"));
+        assert!(opacity.label.len() < 32 && lines(opacity.about, 74) <= 2);
+        assert_eq!(opacity.choices.len(), 13);
+        for (choice, percent) in opacity.choices.iter().zip((40..=100).step_by(5)) {
+            assert_eq!(choice.text, format!("{percent}%"));
+            assert_eq!(choice.value, f64::from(percent) / 100.0);
+        }
+        // The overlay keys follow the existing overlay chain in the table.
+        let at = |key| SETTINGS.iter().position(|s| s.key == key).unwrap();
+        assert_eq!(at("panel_position"), at("perf_alerts") + 1);
+        assert_eq!(at("overlay_opacity"), at("panel_position") + 1);
     }
 
     #[test]

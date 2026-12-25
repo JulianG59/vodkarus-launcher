@@ -61,24 +61,24 @@ export const PALETTE_PRESETS: PalettePreset[] = [
   {
     id: 'ember',
     backendPreset: 'ember',
-    name: 'VODKA',
-    tagline: 'Dark volcanic charcoal & orange',
+    name: 'Sunset',
+    tagline: 'Evening sky, amber to violet',
     scheme: 'dark',
     tokens: {
-      bg: '#0c0b0a',
-      'bg-elevated': '#141210',
-      surface: '#1c1917',
-      'surface-hover': '#26221f',
-      border: '#2a2522',
-      'border-strong': '#433b35',
-      fg: '#f5f2ee',
-      'fg-muted': '#a89f96',
-      'fg-subtle': '#736a62',
-      accent: '#f97316',
-      'accent-fg': '#140900',
-      ok: '#4ade80',
-      warn: '#fbbf24',
-      danger: '#f87171',
+      bg: '#2a0f45',
+      'bg-elevated': '#34154f',
+      surface: '#431c5e',
+      'surface-hover': '#522570',
+      border: '#57306f',
+      'border-strong': '#8a5aa6',
+      fg: '#fff4e8',
+      'fg-muted': '#d9b6dd',
+      'fg-subtle': '#b08cbd',
+      accent: '#ffb64d',
+      'accent-fg': '#2a0f45',
+      ok: '#6ee7b0',
+      warn: '#ffdf7a',
+      danger: '#ff9aa8',
     },
   },
   {
@@ -362,11 +362,14 @@ export function applyThemeToDocument(theme: Theme): void {
       root.style.removeProperty('--' + key)
     }
   }
+  // The second accent colour belongs to the preset. A custom accent stays plain.
+  if (isValidHex(theme.colors.accent ?? '')) root.style.setProperty('--glow', normalizeHex(theme.colors.accent!))
+  else root.style.removeProperty('--glow')
 }
 
 export function formatCssTokensSnippet(theme: Theme): string {
   const active = getPreset(detectActivePreset(theme))
   const resolved = resolveEffectiveTokens(theme)
   const lines = THEME_TOKENS.map(({ key }) => `  --${key}: ${resolved[key]};`)
-  return `/* VODKA Launcher — ${active.name} Palette */\n:root {\n  color-scheme: ${active.scheme};\n${lines.join('\n')}\n}\n`
+  return `/* Vodkarus Launcher — ${active.name} Palette */\n:root {\n  color-scheme: ${active.scheme};\n${lines.join('\n')}\n}\n`
 }

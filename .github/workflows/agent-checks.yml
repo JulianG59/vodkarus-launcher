@@ -7,7 +7,6 @@ on:
       - 'CLAUDE.md'
       - 'CONTRIBUTING.md'
       - '.agents/**'
-      - '.github/VOUCHED.td'
       - '.github/pull_request_template.md'
       - '.github/scripts/pr-*'
       - '.github/workflows/pr-*'

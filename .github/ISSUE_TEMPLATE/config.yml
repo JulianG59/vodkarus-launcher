@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Questions and help
-    url: https://fluxer.gg/KWtkSeP9
-    about: Setup questions and quick help on the VODKA Fluxer server.
+  - name: Settings, HDR, mods and troubleshooting
+    url: https://git.gtahub.st/ClemEsBot1/vodka-continued/src/branch/main/docs/vodka-guide.md
+    about: The guide answers most setup questions.
   - name: Experimental Linux setup
-    url: https://github.com/skuza-oss/vodka/blob/main/linux/README.md
+    url: https://git.gtahub.st/ClemEsBot1/vodka-continued/src/branch/main/linux/README.md
     about: Run the portable build with Proton or Wine and check the required files.

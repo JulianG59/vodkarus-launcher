@@ -51,10 +51,12 @@ fn memory(cache: &Path) -> Check {
 
 pub(crate) fn run_checks(config: &Config, root: &Path, console: &str, texture: &str) -> Vec<Check> {
     let (hw, inventory) = super::hardware::cached();
+    let others = hw.additional_adapters.iter().map(|card| card.gpu.as_str());
+    let names: Vec<_> = hw.gpu.as_deref().into_iter().chain(others).collect();
     let detail = format!(
         "{} adapter(s): {}. Guest selection unverified.",
         inventory.count,
-        hw.gpu.as_deref().unwrap_or("unknown")
+        if names.is_empty() { "unknown".to_owned() } else { names.join(", ") }
     );
     let mut checks = vec![Check::new("gpu", "Graphics card", Status::Info, detail)];
     checks.extend(inventory.bus_check());

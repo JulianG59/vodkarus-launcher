@@ -3259,16 +3259,18 @@ pub(crate) fn check_fed_cbv_epochs(list: &HostList, shadow: &std::sync::Arc<crat
     assert!(!steady);
 }
 
+#[cfg(all(test, windows))]
+static FED_TEST_HEAP: [u8; 65 * 256] = [0x5a; 65 * 256];
+
 // Publish a real fed heap only in the isolated WARP child. The feed retains
 // its source address for the rest of the process.
 #[cfg(all(test, windows))]
 pub(crate) fn check_fed_cbv_scaling(list: &HostList) {
     use crate::host::{inline_card_barriers, inline_card_copies};
 
-    static HEAP: [u8; 65 * 256] = [0x5a; 65 * 256];
-    let base = HEAP.as_ptr() as usize;
-    let mut shadow = crate::shadow::Shadow::fed_for_test(base as u64, HEAP.len() as u64);
-    crate::heapfeed::cards_own(&[(base + 64 * 256 + 4, base + HEAP.len())]);
+    let base = FED_TEST_HEAP.as_ptr() as usize;
+    let mut shadow = crate::shadow::Shadow::fed_for_test(base as u64, FED_TEST_HEAP.len() as u64);
+    crate::heapfeed::cards_own(&[(base + 64 * 256 + 4, base + FED_TEST_HEAP.len())]);
     assert!(crate::heapfeed::fill(&mut shadow));
 
     let mut state = State::default();
@@ -3297,6 +3299,43 @@ pub(crate) fn check_fed_cbv_scaling(list: &HostList) {
     assert!(!bind(last));
     assert_eq!(inline_card_copies() - copies_before, 1);
     assert_eq!(inline_card_barriers() - barriers_before, 2);
+}
+
+// After [`check_fed_cbv_scaling`], in the heap it published: a view shorter
+// than what the shader reads of it, as a buffer view and as a constant view.
+#[cfg(all(test, windows))]
+pub(crate) fn check_fed_srv_padding(list: &HostList) {
+    use crate::host::inline_card_copies;
+
+    let base = FED_TEST_HEAP.as_ptr() as u64;
+    let mut state = State::default();
+    let mut bind = |address: u64, bytes: bool| {
+        state.prepare_srv_cache(list.refresh_key(), list.indirect_epoch(), 0);
+        let decoded = if bytes {
+            DecodedRecord::Staged(crate::descriptor::Record { i: 1, generation: 1, carried: [0; 5] })
+        } else {
+            DecodedRecord::Constant(address, 64)
+        };
+        let input = ResolvedInput { decoded: Some(decoded), bytes: bytes.then_some((address, 64)) };
+        let mut steady = true;
+        let (gpu, bias) = state.promoted_srv_gpu_with(list, false, 0, 0, 256, Some(input), &mut steady).unwrap();
+        assert_ne!(gpu, crate::shadow::zeros().unwrap());
+        assert_eq!(bias, 0);
+        gpu
+    };
+    for (n, bytes) in [(1, true), (2, false)] {
+        let at = base + n * 256;
+        let copies = inline_card_copies();
+        let first = bind(at, bytes);
+        // From the fed copy ahead of the list, not title memory at submission.
+        assert!(list.table_fill_destinations(at).is_empty());
+        assert_eq!(inline_card_copies(), copies);
+        assert_eq!(bind(at, bytes), first);
+        // A write of this list's is not in that snapshot.
+        list.note_gpu_write(at as usize, 64);
+        assert_ne!(bind(at, bytes), first);
+        assert_eq!(inline_card_copies(), copies + 1);
+    }
 }
 
 /// A root CBV has no descriptor bound. Recycled upload bytes after the
@@ -3644,6 +3683,21 @@ impl Drop for State {
 }
 
 impl State {
+    /// At final back-list return keep small allocations for reuse.
+    /// The host list still owns the uploaded buffers. Hand oversized
+    /// storage and the indirect cache to the caller to drop off-lock.
+    #[must_use]
+    pub(crate) fn take_back_buffers(&mut self) -> impl Sized + use<> {
+        let blocks = &mut self.upload_blocks;
+        let oversized = if vec_retained_bytes(blocks) > crate::host::KEEP_BYTES {
+            std::mem::take(blocks)
+        } else {
+            blocks.clear();
+            Vec::new()
+        };
+        (oversized, self.rect_indirect_cache.take().map(|cache| cache.buffer))
+    }
+
     /// The list's submission has run (submissions are waited for): the
     /// dynamic slots its lists and root views took, and what those slots
     /// show, are given back, not kept until the title resets the list.
@@ -8215,14 +8269,22 @@ impl State {
     /// setup cost.
     pub(crate) fn replay(&mut self, list: &HostList) {
         crate::cardzones::own(list, crate::cardzones::START);
+        self.begin_part();
+        self.raw_list = list.id();
+        self.mark_replay_needed(false);
+    }
+
+    /// Drops what stands for the host list before the cut only. The slots
+    /// views were made at stay with the state until its last part has run.
+    fn begin_part(&mut self) {
         self.part += 1;
         self.place_slab.clear();
+        // A hit skips `readable`, which the new host list has to be asked.
+        self.byte_views.clear();
         self.invalidate_bundle_views();
-        self.raw_list = list.id();
         for block in &mut self.upload_blocks {
             block.copy = None;
         }
-        self.mark_replay_needed(false);
     }
 
     /// Something not of ours recorded into `list` and left it in a state of
@@ -8846,7 +8908,7 @@ impl State {
         // By host object: a title pipeline released and another made at its
         // address is another host pipeline (the list keeps the old one).
         let token = if compute && crate::rrraw::armed() { self.raw_bind_token(p) } else { crate::rrraw::state::Token::STOCK };
-        let pso = p.bound_pso(token);
+        let (pso, first_bind) = p.bound_pso(token);
         if self.host_pipeline != pso.as_raw() as usize {
             let list_id = list.id();
             if self.kept_list != list_id {
@@ -8858,7 +8920,7 @@ impl State {
             // SAFETY: an open list and a live pipeline. A PSO's first bind is
             // not run on two threads at once (`FirstBind`, #2624).
             let set_pipeline = || {
-                p.first_bind.run(pso.as_raw() as usize, || unsafe { l.SetPipelineState(pso) })
+                first_bind.run(pso.as_raw() as usize, || unsafe { l.SetPipelineState(pso) })
             };
             if let Some(trace) = &p.bind_trace {
                 let (bind, elapsed_us) = if compute {
@@ -12365,6 +12427,56 @@ impl State {
         Some(self.cache_srv_snapshot(key, gpu))
     }
 
+    /// The first `copy_len` bytes of a fed-heap view, `key` its title address,
+    /// length and the bytes the shader reads (`need`), with zeros after them.
+    /// The bytes come from where a promoted CBV takes them ([`fed_cbv_copy`]):
+    /// a frame heap may have been reused by submission, so only the transient
+    /// pool is filled from title memory, and what the GPU writes is copied
+    /// where the list stands. With whether a bind may be replayed without
+    /// asking again; None if no snapshot could be made.
+    fn fed_srv_padded(&mut self, list: &HostList, key: (u64, u32, u32), copy_len: u64, need: u64) -> Option<(u64, bool)> {
+        let at = key.0;
+        let (from, bytes) = (at as usize, copy_len as usize);
+        let copy = fed_cbv_copy(
+            crate::heapfeed::touches_cards_own(at, copy_len),
+            || promoted_mirror_source(list, at, copy_len),
+            || crate::regions::in_execute_read(from, bytes),
+        );
+        // A GPU writer must bypass a snapshot from before its write.
+        let kept = if copy == FedCbvCopy::GpuWritten { &self.fed_pad_gpu_cache } else { &self.fed_srv_pad_cache };
+        if let Some(&gpu) = kept.get(&key) {
+            inc_promoted_srv(2);
+            return Some((gpu, copy != FedCbvCopy::GpuWritten));
+        }
+        let shadow = crate::heapfeed::copy_holding(at, copy_len);
+        if let Some(shadow) = shadow {
+            hold_fed_once(&mut self.fed_held, list, shadow, at, copy_len, Who::TableSrv);
+        }
+        let gpu = match (copy, shadow) {
+            (FedCbvCopy::GpuWritten, shadow) => {
+                inc_promoted_srv(11);
+                list.card_srv_padded(shadow?, at, copy_len, need)
+            }
+            (FedCbvCopy::FrameSnapshot, Some(shadow)) => {
+                inc_promoted_srv(11);
+                list.prelude_card_snapshot(shadow, at, copy_len, need)
+            }
+            // (No fed copy yet: the same bytes only title memory has.)
+            (FedCbvCopy::TransientFill, _) | (FedCbvCopy::FrameSnapshot, None) => {
+                let (_, _, gpu, to) = list.scratch_view(need)?;
+                // SAFETY: scratch is mapped for `need` bytes and copy_len <= need.
+                unsafe { std::ptr::write_bytes(to.add(bytes), 0, need as usize - bytes) };
+                list.defer_fill(to, at as *const u8, bytes, crate::host::StepFrom::FillTable);
+                inc_promoted_srv(1);
+                Some(gpu)
+            }
+        }
+        .filter(|&gpu| gpu != 0)?;
+        let kept = if copy == FedCbvCopy::GpuWritten { &mut self.fed_pad_gpu_cache } else { &mut self.fed_srv_pad_cache };
+        kept.insert(key, gpu);
+        Some((gpu, copy != FedCbvCopy::GpuWritten))
+    }
+
     /// Resolves a promoted static constant-offset read-only table buffer SRV
     /// `(table_slot, entry, max_bytes)` to a guaranteed 16-byte-aligned
     /// `(gpu_va, bias)` pair for `Set*RootShaderResourceView`, where `bias`
@@ -12431,6 +12543,13 @@ impl State {
                         0,
                     ));
                 }
+                if crate::heapfeed::copy_holding(address, u64::from(size)).is_some() {
+                    let Some((gpu, steady)) = self.fed_srv_padded(list, (address, size, max_bytes), u64::from(size), need) else {
+                        return Ok(zeros(PromotedNull::Missed));
+                    };
+                    *steady_out &= steady;
+                    return Ok((gpu, 0));
+                }
                 if let Some(shadow) = self.promoted_constant_shadow(list, address, u64::from(size))? {
                     let gpu = list.card_srv_padded(shadow, address, u64::from(size), need).ok_or(UploadUnavailable)?;
                     *steady_out = false;
@@ -12469,37 +12588,11 @@ impl State {
             }
             if crate::heapfeed::holds(at, view_len) {
                 let copy_len = view_len.min(need);
-                let pad_key = (at, len, max_bytes);
-                if !crate::heapfeed::touches_cards_own(at, copy_len) {
-                    if let Some(&sg) = self.fed_srv_pad_cache.get(&pad_key) {
-                        inc_promoted_srv(2);
-                        return Ok((sg, 0));
-                    }
-                    if let Some((_, _, sg, to)) = list.scratch_view(need) {
-                        let copy_len = copy_len as usize;
-                        // SAFETY: scratch is mapped for `need` bytes and copy_len <= need.
-                        unsafe { std::ptr::write_bytes(to.add(copy_len), 0, need as usize - copy_len) };
-                        list.defer_fill(to, at as *const u8, copy_len, crate::host::StepFrom::FillTable);
-                        self.fed_srv_pad_cache.insert(pad_key, sg);
-                        inc_promoted_srv(1);
-                        return Ok((sg, 0));
-                    }
+                let Some((gpu, steady)) = self.fed_srv_padded(list, (at, len, max_bytes), copy_len, need) else {
                     return Ok(zeros(PromotedNull::Missed));
-                }
-                if let Some(&sg) = self.fed_pad_gpu_cache.get(&pad_key) {
-                    inc_promoted_srv(2);
-                    return Ok((sg, 0));
-                }
-                if let Some(copy) = crate::heapfeed::copy_holding(at, copy_len) {
-                    hold_fed_once(&mut self.fed_held, list, copy, at, copy_len, Who::TableSrv);
-                    inc_promoted_srv(11);
-                    let Some(va) = list.card_srv_padded(copy, at, copy_len, need).filter(|&va| va != 0) else {
-                        return Ok(zeros(PromotedNull::Missed));
-                    };
-                    self.fed_pad_gpu_cache.insert(pad_key, va);
-                    return Ok((va, 0));
-                }
-                return Ok(zeros(PromotedNull::Missed));
+                };
+                *steady_out &= steady;
+                return Ok((gpu, 0));
             }
         }
         // Fast path 2: per-list cache keyed by immutable descriptor `(i, generation, max_bytes)`.
@@ -17448,6 +17541,47 @@ mod tests {
                 assert!(!b.sized_for(count + 1), "count {count}: another count still builds whole");
             }
         }
+    }
+
+    #[test]
+    fn back_return_keeps_only_small_upload_block_allocations() {
+        let mut state = Box::<State>::default();
+        state.upload_block(0x1000, 256);
+        let small = state.upload_blocks.capacity();
+        crate::list::release_back_for_test(&mut state);
+        assert!(state.upload_blocks.is_empty());
+        assert_eq!(state.upload_blocks.capacity(), small);
+
+        state.upload_blocks.reserve(crate::host::KEEP_BYTES / size_of::<UploadBlock>() + 1);
+        crate::list::release_back_for_test(&mut state);
+        assert_eq!(state.upload_blocks.capacity(), 0);
+    }
+
+    #[test]
+    fn back_return_drops_cached_buffers_after_table_retirement() {
+        let mut state = Box::<State>::default();
+        state.upload_block(0x1000, 256);
+        state.upload_blocks[0].copy = Some((crate::mips::test_buffer(), 0, 0x2000));
+        state.rect_indirect_cache = Some(RectIndirectCache {
+            list_id: 1,
+            epoch: 0,
+            kind: 0,
+            stride: 16,
+            max: 1,
+            arguments: 0x3000,
+            count: None,
+            buffer: crate::mips::test_buffer(),
+            offset: 0,
+            dst_stride: 16,
+        });
+
+        state.tables_done();
+        assert!(state.upload_blocks[0].copy.is_some());
+        assert!(state.rect_indirect_cache.is_some());
+        // Final return may encounter tables already given back.
+        crate::list::release_back_for_test(&mut state);
+        assert!(state.upload_blocks.is_empty());
+        assert!(state.rect_indirect_cache.is_none());
     }
 
     #[test]
@@ -22941,5 +23075,22 @@ mod promoted_stage_cache_tests {
         sent.begin(false, (2, 0, 0, 0));
         assert_eq!(sent.valid[0], 0);
         assert_eq!(sent.slot_kind(false, 5), None);
+    }
+
+    #[test]
+    fn a_cut_asks_again_for_buffer_views_and_keeps_the_slots() {
+        let mut state = State::default();
+        let shown = HostViewKey::Raw { heap: 7, resource: 0x1004, offset: 64, len: 256, write_shadow: true };
+        // Chunk 0 holds the heap's null constants.
+        state.list_views.insert((7, 0), 3);
+        state.host_views.insert(shown, 103);
+        state.byte_views.insert((7, [9; 4], 0), 12);
+
+        state.begin_part();
+
+        assert_eq!(state.part, 1);
+        assert!(state.byte_views.is_empty());
+        assert_eq!(state.list_views[&(7, 0)], 3);
+        assert_eq!(state.host_views[&shown], 103);
     }
 }

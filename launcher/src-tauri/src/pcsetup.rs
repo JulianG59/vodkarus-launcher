@@ -30,11 +30,11 @@ include!(concat!(env!("OUT_DIR"), "/shipped_shaders.rs"));
 
 pub(crate) const SHADOW_OD: &str = "nvidia-od/191ecaed66eea3b1.compute.dxil";
 
-// The v0.9.1 shader pack (road headlight ring pixel shader + local-shadow tile compute fixes).
+// The v0.9.1 shader pack with the seven local shadow programs of Vodka Continued 1.0.2.
 // Pin one digest over the sorted release manifest (name, NUL, binary SHA-256), including
 // the guarded variant. Regenerate with bundled_shader_fingerprint when shipping changed
 // replacements. Launcher-only builds never read Cargo's DXC outputs.
-const SHADER_PACK_SHA256: &str = "bfff30f95edf322f544259610660780201dfc2af841e148663c7dd7c1b637754";
+const SHADER_PACK_SHA256: &str = "5701b4f40068ae2a87c0cfb37fde5388afc9634049b1236e1c5c34428ecc02ad";
 
 fn shader_fingerprint(dir: &Path, names: &[&str]) -> Result<String> {
     shader_fingerprint_with(dir, names, |_| None)

@@ -54,32 +54,26 @@ async function refreshReady(): Promise<void> {
   state.ready = pathsReady('play', state.pathStates)
   if (!state.ready) {
     state.firstRunPending = true
-    if (!wasReady && state.tab === 'Settings' && state.settingsTab === 'graphics' && !state.search) state.tab = 'Play'
   }
-  if (state.tab === 'Play' && (wasReady !== state.ready || state.firstRunPending)) {
-    views.renderPane()
-  } else if (state.tab === 'Play') {
-    updateFactsBar()
-    views.updateChrome()
-  } else {
-    if (state.tab === 'Settings' && state.settingsTab === 'advanced') drawSettingsTabContent()
-    if (state.tab === 'Settings' && (state.settingsTab === 'launcher' || state.search || state.changedOnly)) {
-      // A blur can finish validation between mousedown and click. Leave the
-      // controls mounted and refresh only the path indicators.
-      for (const key of gameTabPathKeys) {
-        const status = pathIndicator(key)
-        const dot = el('path-dot-' + key)
-        const label = el('path-state-' + key)
-        if (dot) dot.className = status.dot
-        if (label) {
-          label.className = status.label
-          label.textContent = status.detail
-        }
-        el('path-' + key)?.setAttribute('aria-invalid', String(status.invalid))
+  if (wasReady !== state.ready || state.firstRunPending) views.renderPane('Play')
+  else updateFactsBar()
+  if (state.settingsTab === 'advanced') drawSettingsTabContent()
+  if (state.settingsTab === 'launcher' || state.search || state.changedOnly) {
+    // A blur can finish validation between mousedown and click. Leave the
+    // controls mounted and refresh only the path indicators.
+    for (const key of gameTabPathKeys) {
+      const status = pathIndicator(key)
+      const dot = el('path-dot-' + key)
+      const label = el('path-state-' + key)
+      if (dot) dot.className = status.dot
+      if (label) {
+        label.className = status.label
+        label.textContent = status.detail
       }
+      el('path-' + key)?.setAttribute('aria-invalid', String(status.invalid))
     }
-    views.updateChrome()
   }
+  views.updateChrome()
 }
 
 // `allowed` is asked once more right before the setting is written.
@@ -191,14 +185,9 @@ async function savePath(key: keyof Paths | 'mfgUnlocker', value: string, edit?: 
       state.savesExtra = null
       state.saveSourcesRequest++
       state.saveSources = null
-      if (state.tab === 'Saves') {
-        views.renderPane()
-        void refreshSaveSources()
-      } else if (state.firstRunPending) {
-        void refreshSaveSources().then(() => {
-          if (state.tab === 'Play' && state.firstRunPending) views.renderPane()
-        })
-      }
+      void refreshSaveSources().then(() => {
+        if (state.firstRunPending) views.renderPane('Play')
+      })
       state.settingsRequest++
       state.settingsLoaded = false
       state.vramObserved = undefined
@@ -220,9 +209,11 @@ async function savePath(key: keyof Paths | 'mfgUnlocker', value: string, edit?: 
       state.runtimesChecked = false
       state.runtimeRequest++
       void refreshRuntimes(state.tab === 'System')
+      // uw-options.ini lies beside the core.
+      void refreshDisplays()
       void refreshPcChecks(true)
     }
-    if (state.tab === 'Settings' && !edit) drawSettingsTabContent()
+    if (!edit) drawSettingsTabContent()
     await refreshReady()
     return !edit || state.pathStates.cacheDir.state === 'ok'
   } catch (error) {

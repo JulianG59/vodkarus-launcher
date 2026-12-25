@@ -758,15 +758,12 @@ async fn install_update(
     .map_err(|error| error.to_string())?
 }
 
-/// Community links the launcher may open. Only these fixed URLs are accepted.
+/// Pages the launcher may open. Only these fixed URLs are accepted.
 const COMMUNITY_LINKS: &[(&str, &str)] = &[
     ("sdk-license", "https://learn.microsoft.com/legal/windows-sdk/license"),
     ("releases", "https://github.com/JulianG59/vodkarus-launcher/releases"),
     ("discord", "https://discord.gg/yaPw3DfcqQ"),
     ("report-issue", diagnostics::ISSUE_URL),
-    ("fluxer", "https://fluxer.gg/KWtkSeP9"),
-    ("kofi", "https://ko-fi.com/skuza"),
-    ("larpcity-releases", "https://github.com/larpcity/larp/releases"),
     ("nvidia-driver", "https://www.nvidia.com/en-us/geforce/drivers/"),
     ("virage", "https://github.com/VIrage-bench/VIrage"),
 ];
@@ -934,6 +931,15 @@ fn toggle_vise(state: State<'_, Launcher>, config: Config, enabled: bool) -> Rep
 #[tauri::command]
 fn toggle_vise_item(state: State<'_, Launcher>, config: Config, kind: String, name: String, enabled: bool) -> Reply<()> {
     change_mod(&state, || mods::set_vise_item_enabled(&config, &kind, &name, enabled))
+}
+
+// The first time, this downloads both add-ons.
+#[tauri::command]
+async fn set_quit_game(state: State<'_, Launcher>, config: Config, enabled: bool) -> Reply<()> {
+    let state = state.inner().clone();
+    async_runtime::spawn_blocking(move || change_mod(&state, || mods::quit_game::set(&config, enabled)))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -1120,6 +1126,7 @@ fn main() {
             open_mods_folder,
             toggle_vise,
             toggle_vise_item,
+            set_quit_game,
             mods::updates::link_mod,
             mods::updates::check_mod_update,
             open_link,

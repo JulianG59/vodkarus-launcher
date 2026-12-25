@@ -16,7 +16,7 @@ const CLOSE_WIDTH: f32 = 102.0;
 const TAB_HEIGHT: f32 = 36.0;
 pub(super) const CLOSE: Rect =
     Rect::new(SIZE.width - 16.0 - CLOSE_WIDTH, (LEAD.y - TAB_HEIGHT) / 2.0, CLOSE_WIDTH, TAB_HEIGHT);
-pub(super) const TAB: TextStyle = TextStyle::new(Face::ItalicBold, 18.0);
+pub(super) const TAB: TextStyle = TextStyle::new(Face::SemiBold, 16.5);
 pub(super) const TITLE: TextStyle = TextStyle::new(Face::Heading, 18.0);
 pub(super) const NOTE: TextStyle = TextStyle::new(Face::Regular, 14.0);
 pub(super) const VALUE: TextStyle = TextStyle::new(Face::SemiBold, 15.5);
@@ -26,7 +26,7 @@ pub(super) const RESET: &str = "Reset to default";
 pub(super) fn tabs(view: &SettingsView) -> impl Iterator<Item = (usize, Rect)> + '_ {
     const GAP: f32 = 2.0;
     const SIDES: f32 = 32.0;
-    let mut x = LOGO.right() + 16.0;
+    let mut x = LOGO.right() + 18.0;
     // Closer together rather than the last one cut off: every tab stays in sight.
     let names: f32 = view.tabs.iter().map(|name| measure(name, TAB)).sum();
     let sides = ((CLOSE.x - x - names) / view.tabs.len().max(1) as f32 - GAP).min(SIDES);
@@ -220,8 +220,11 @@ pub(super) fn label(setting: &Setting, control: Rect) -> Label {
 
 pub(super) const DOT_RADIUS: f32 = 3.5;
 
-pub(super) fn slab(tab: Rect) -> Rect {
-    Rect { x: tab.x + 3.0, width: (tab.width - 6.0).max(0.0), ..tab }
+/// The dark pill around all tabs.
+pub(super) fn menu(view: &SettingsView) -> Option<Rect> {
+    let first = tabs(view).next()?.1;
+    let last = tabs(view).last()?.1;
+    Some(Rect::new(first.x - 4.0, first.y - 4.0, last.right() - first.x + 8.0, first.height + 8.0))
 }
 
 pub(super) fn rule(x: f32, y: f32, right: f32) -> Rect {

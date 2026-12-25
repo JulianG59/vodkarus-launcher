@@ -195,9 +195,9 @@ async function refreshBindings(notify = false): Promise<void> {
   } finally {
     if (revision === state.bindingsRevision) {
       state.bindingsLoading = false
-      if (state.tab === 'Settings' && (state.settingsTab === 'controls' || state.settingsTab === 'keybinds' || state.search || state.changedOnly)) {
+      if (state.settingsTab === 'controls' || state.settingsTab === 'keybinds' || state.search || state.changedOnly) {
         views.drawSettingsTabContent()
-      } else if (state.tab === 'Settings') views.syncSettingsCounts()
+      } else views.syncSettingsCounts()
     }
   }
 }
@@ -237,8 +237,8 @@ function persistBindings(label = t('Saved'), reset = false): Promise<void> {
     if (state.config.paths.bindings !== payload.source.path) {
       state.config.paths.bindings = payload.source.path
       await saveConfig()
-      if (state.tab === 'Settings' && state.changedOnly) views.drawSettingsTabContent()
-      else if (state.tab === 'Settings') views.syncSettingsCounts()
+      if (state.changedOnly) views.drawSettingsTabContent()
+      else views.syncSettingsCounts()
     }
     if (revision === state.bindingsRevision) flashSaved(label)
   }).catch(error => {
@@ -249,7 +249,7 @@ function persistBindings(label = t('Saved'), reset = false): Promise<void> {
       state.capturingBind = null
       state.bindingsError = t('Bindings changed on disk. Your edit was not saved. Reload and try again.')
       reportSaveFailure(state.bindingsError)
-      if (!reset && state.tab === 'Settings') views.drawSettingsTabContent()
+      if (!reset) views.drawSettingsTabContent()
       return
     }
     state.bindingsError = error instanceof Error ? error.message : String(error)
@@ -259,7 +259,7 @@ function persistBindings(label = t('Saved'), reset = false): Promise<void> {
     updateSyncPill()
     if (reset && revision === state.bindingsRevision) {
       state.bindingsLoading = false
-      if (state.tab === 'Settings') views.drawSettingsTabContent()
+      views.drawSettingsTabContent()
     }
   })
   return state.bindingsQueue

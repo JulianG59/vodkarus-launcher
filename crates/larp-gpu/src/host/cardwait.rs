@@ -92,17 +92,7 @@ fn report(host: &Host, awaited: Awaited, id: u64, s: u64, own: &[&HostList]) {
             lines.push("card wait: no unfinished submission in the line".into());
         }
         for f in oldest {
-            for list in f.lists.iter().take(LISTS) {
-                lines.push(format!(
-                    "card wait: oldest unfinished on the {} queue: submission {} (fence {}), list {} of {}: pipelines {}",
-                    crate::queues::name(f.queue),
-                    f.number,
-                    f.fence,
-                    list.order + 1,
-                    f.total,
-                    names(list.pipelines.as_ref()),
-                ));
-            }
+            lines.extend(flight_lines(f));
         }
     } else {
         lines.push(
@@ -117,8 +107,42 @@ fn report(host: &Host, awaited: Awaited, id: u64, s: u64, own: &[&HostList]) {
     });
 }
 
-/// Lists of a submission named at most.
+/// Maximum number of detail lines per submission.
 const LISTS: usize = 16;
+
+/// Long flights often alternate lists with and without pipelines. Share one
+/// line for the latter so later pipelines fit. A locked list is still unknown.
+fn flight_lines(f: &FlightReport) -> impl Iterator<Item = String> + '_ {
+    let empty = |list: &super::ListReport| matches!(&list.pipelines, Some(p) if p.all == 0);
+    let mut grouped = false;
+    f.lists
+        .iter()
+        .filter_map(move |list| {
+            let mut which = format!("list {}", list.order + 1);
+            if f.lists.len() > LISTS && empty(list) {
+                if grouped {
+                    return None;
+                }
+                grouped = true;
+                let orders = f.lists.iter()
+                    .filter(|l| empty(l))
+                    .map(|l| (l.order + 1).to_string())
+                    .collect::<Vec<_>>();
+                if orders.len() > 1 {
+                    which = format!("lists {}", orders.join(", "));
+                }
+            }
+            Some(format!(
+                "card wait: oldest unfinished on the {} queue: submission {} (fence {}), {which} of {}: pipelines {}",
+                crate::queues::name(f.queue),
+                f.number,
+                f.fence,
+                f.total,
+                names(list.pipelines.as_ref()),
+            ))
+        })
+        .take(LISTS)
+}
 
 fn names(pipelines: Option<&Names>) -> String {
     let Some(Names { first, all }) = pipelines else {
@@ -556,6 +580,44 @@ mod tests {
         assert_eq!(numbers([11, 5]), [4]);
         assert!(numbers([11, 6]).is_empty());
         assert!(numbers([u64::MAX, u64::MAX]).is_empty());
+    }
+
+    #[test]
+    fn later_pipelines_fit_beside_lists_without_pipelines() {
+        let mut f = FlightReport {
+            number: 7,
+            queue: GRAPHICS,
+            fence: 10,
+            total: 29,
+            lists: (0..29).map(|order| super::super::ListReport {
+                index: 28 - order,
+                order,
+                pipelines: Some(Names { first: vec!["draw".into()], all: 1 }),
+                #[cfg(feature = "diagnostics")]
+                notes: None,
+            }).collect(),
+        };
+        // With every list named, keep the original bound and order.
+        let lines = flight_lines(&f).collect::<Vec<_>>();
+        assert_eq!(lines.len(), LISTS);
+        assert!(lines[15].ends_with("list 16 of 29: pipelines draw"));
+
+        for n in [2, 4, 6, 8, 10, 11, 12, 13, 15, 18, 20, 22, 24, 26] {
+            f.lists[n - 1].pipelines = Some(Names { first: vec![], all: 0 });
+        }
+        f.lists[16].pipelines = None;
+        f.lists[28].pipelines = Some(Names { first: vec!["late".into()], all: 1 });
+        let lines = flight_lines(&f).collect::<Vec<_>>();
+        assert_eq!(lines.len(), LISTS);
+        assert!(lines[1].ends_with("lists 2, 4, 6, 8, 10, 11, 12, 13, 15, 18, 20, 22, 24, 26 of 29: pipelines none"));
+        assert!(lines[8].ends_with("list 17 of 29: pipelines unavailable (locked)"));
+        assert!(lines[15].ends_with("list 29 of 29: pipelines late"));
+
+        f.lists.truncate(LISTS);
+        f.total = LISTS;
+        let lines = flight_lines(&f).collect::<Vec<_>>();
+        assert_eq!(lines.len(), LISTS);
+        assert!(lines[1].ends_with("list 2 of 16: pipelines none"));
     }
 
     #[test]

@@ -100,7 +100,8 @@ struct Pending {
     item: Item,
     // Always the underlying choice, even if its place in the list changes.
     index: usize,
-    due: Instant,
+    /// Saved by itself then. None waits for Enter ([`change::confirmed`]).
+    due: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -111,6 +112,8 @@ pub(super) struct Menu {
     pending: Option<Pending>,
     rebind: Option<Rebind>,
     pad_rebind: Option<PadRebind>,
+    /// The first-person choice that its key (F7) comes back to.
+    first_person_view: Option<usize>,
     /// The pad's buttons held at this poll, before any remap: a bit each in the
     /// order remapping has.
     pad_buttons: u16,
@@ -145,6 +148,11 @@ impl Menu {
 
     fn shown_index(&self, item: Item) -> Option<usize> {
         self.pending.as_ref().filter(|p| p.item == item).map(|p| p.index)
+    }
+
+    /// The choice only shown so far: it is not saved before the player confirms it.
+    fn unconfirmed(&self) -> Option<Item> {
+        self.pending.as_ref().filter(|p| p.due.is_none()).map(|p| p.item)
     }
 
     fn report(&mut self, result: Result<(), String>, success: &str) {

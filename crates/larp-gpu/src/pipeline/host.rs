@@ -1121,7 +1121,7 @@ pub(crate) struct HostPipeline {
     pub(crate) indirect: crate::indirect::PipelineFlags,
     /// The raw reflection form of one of Beer RR's five programs.
     pub(crate) raw: Option<Box<super::rr_raw::RawSibling>>,
-    /// Whether any thread has finished binding the PSO yet ([`FirstBind`]).
+    /// Whether any thread has finished binding the stock PSO yet ([`FirstBind`]).
     pub(crate) first_bind: FirstBind,
     pub(crate) static_data_params: u64,
     pub(crate) rtas_params: u64,
@@ -1572,10 +1572,11 @@ impl HostPipeline {
 }
 
 impl HostPipeline {
-    /// The pipeline a dispatch under `token` runs: the raw form while the frame is raw.
+    /// Select the first-bind guard together with its pipeline. A missing or
+    /// refused raw variant falls back to both stock values.
     #[inline]
-    pub(crate) fn bound_pso(&self, token: crate::rrraw::state::Token) -> &ID3D12PipelineState {
-        self.raw.as_ref().and_then(|raw| raw.bound(token)).unwrap_or(&self.pso)
+    pub(crate) fn bound_pso(&self, token: crate::rrraw::state::Token) -> (&ID3D12PipelineState, &FirstBind) {
+        self.raw.as_ref().and_then(|raw| raw.bound(token)).unwrap_or((&self.pso, &self.first_bind))
     }
 
     pub(crate) fn raw_program(&self) -> Option<u64> {
@@ -1595,7 +1596,8 @@ impl HostPipeline {
         pso: usize,
     ) {
         use crate::rrraw::state::{BootNote, Taint, boot_note, note_bound, taint};
-        let sibling = self.raw.as_ref().and_then(|raw| raw.bound(token)).is_some_and(|raw| raw.as_raw() as usize == pso);
+        let sibling = self.raw.as_ref().and_then(|raw| raw.bound(token))
+            .is_some_and(|(raw, _)| raw.as_raw() as usize == pso);
         match boot {
             Some(frame) => boot_note(list, frame, BootNote::Dispatch { program, sibling }),
             None if sibling => note_bound(program, token),

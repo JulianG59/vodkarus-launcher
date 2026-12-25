@@ -7,7 +7,7 @@ trap 'rm -rf -- "$scratch"' EXIT
 package="$scratch/Vodka & Games"
 game="$scratch/Title %1/game/game_scarlett_master.exe"
 mkdir -p "$package"/{linux,shader-replace} "$(dirname -- "$game")" "$scratch/bin" "$scratch/Proton"
-cp "$scripts"/{common,run,setup,build}.sh "$package/linux/"
+cp "$scripts"/{common,run,setup,build,fetch-ffx}.sh "$package/linux/"
 touch "$package/vodkarus.exe" "$game" "$scratch/Proton/proton"
 chmod +x "$scratch/Proton/proton"
 printf shader > "$package/shader-replace/0123456789abcdef.pixel.dxil"
@@ -240,7 +240,7 @@ env -u LARP_FSR_PATH bash "$run" "$game"
 grep -Fxq "Z:${package//\//\\}\\fsr" "$RECORD.paths"
 env -u LARP_FSR_PATH bash "$run" --prepare balanced "$game"
 grep -Fxq "Z:${package//\//\\}\\fsr" "$RECORD.paths"
-LARP_FSR_PATH= bash "$run" "$game"
+LARP_FSR_PATH='' bash "$run" "$game"
 [[ -z $(head -n 1 "$RECORD.paths") ]]
 
 # Absolute Linux overrides pass through the same Z: mapping as the game.
@@ -334,13 +334,24 @@ cat > "$scratch/bin/cargo" <<'STUB'
 set -eu
 [[ $DXC == /* && $RUSTUP_TOOLCHAIN == 1.98.1 ]] || exit 1
 printf '%s\n' "$*" > "$RECORD.cargo"
+printf core > "$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/vodkarus.exe"
 STUB
 chmod +x "$scratch/bin/"{rustup,cargo}
 unset RUSTUP_TOOLCHAIN DXC
 build=$package/linux/build.sh
+export LARP_FFX_DIR=$scratch/ffx
 reject 'Cannot run DXC' env DXC=/bin/false bash "$build" --check-deps
-bash "$build" --check-deps
+bash "$build" --check-deps | grep -Fq 'read from LARP_FFX_DIR'
 [[ ! -e $RECORD.cargo ]]
 bash "$build"
+grep -Fxq 'xwin build --locked --release --target x86_64-pc-windows-msvc -p larp' "$RECORD.cargo"
+[[ $(<"$bin/vodkarus.exe") == core ]]
+# Without the FidelityFX SDK files and unable to fetch them (this package has no
+# build.rs to read the list from), the build warns and goes on without the fixes.
+unset LARP_FFX_DIR
+rm "$RECORD.cargo"
+bash "$build" --check-deps | grep -Fq 'missing; the build fetches them'
+bash "$build" 2> "$scratch/build.err"
+grep -Fq 'built without the FSR 3.1 frame generation fixes' "$scratch/build.err"
 grep -Fxq 'xwin build --locked --release --target x86_64-pc-windows-msvc -p larp' "$RECORD.cargo"
 echo 'Linux launcher checks passed.'

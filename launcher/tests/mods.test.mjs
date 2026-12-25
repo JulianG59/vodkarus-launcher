@@ -100,7 +100,7 @@ test('manual checks isolate failures and discard late replies after refresh', as
     [path, { repo: 'owner/' + path, version: '1' }]))
   const checks = new Map()
   const app = {
-    mods: { updates: sources }, config: {}, checks, progress: '', modsRequest: 1, structuredClone, t,
+    mods: { updates: sources }, config: {}, checks, progress: '', modsRequest: 1, structuredClone, t, renderPane() {},
     async invoke(command, { path }) {
       assert.equal(command, 'check_mod_update')
       if (path === 'blocked') throw 'Unavailable for legal reasons (HTTP 451).'

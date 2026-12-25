@@ -6,9 +6,9 @@ Treat three caches separately.
 | --- | --- | --- |
 | CPU translation | [Translation key](../../crates/larp-gpu/src/shader_cache.rs), hashed source including shader_cache.rs itself, settings and program rules | Prepared shader hits and misses, program keys and DXIL digests |
 | Driver pipeline blobs | [Pipeline description and compiled code](../../crates/larp-gpu/src/pipeline/blobs.rs), adapter and driver compatibility | Successful loads, cache refusals and fresh creations |
-| Startup manifest | [Manifest identity](../../crates/larp-gpu/src/pipeline/manifest.rs), including executable hash, settings, replacements and adapter bucket | Manifest load, skipped entries and startup timings on a repeat start |
+| Startup manifest | [Manifest identity](../../crates/larp-gpu/src/pipeline/manifest.rs), including the digest of the pipeline code ([build.rs](../../crates/larp-gpu/build.rs)), settings, replacements and adapter bucket | Manifest load, skipped entries and startup timings on a repeat start |
 
-A binary rebuild can change the manifest while preserving driver blobs. Never promise zero recompilation from the list of touched directories. Keep compatible data. Do not clear the player's cache to simulate a cold start.
+A change of the pipeline code can change the manifest while preserving driver blobs. Other updates keep it, and every start checks a few hundred entries. Never promise zero recompilation from the list of touched directories. Keep compatible data. Do not clear the player's cache to simulate a cold start.
 
 ## Changing one shader
 
@@ -23,7 +23,7 @@ A bug in one shader is fixed in that shader. The cost for players is small, so i
 Use the deployed package and the same adapter, working directory, shader replacements, configuration and cache path as the launcher's [child process](../../launcher/src-tauri/src/process.rs). Use the normal launcher save and cache for local handoff. Check disk space and ensure the player is idle.
 
 ```powershell
-.\vodkarus.exe prepare-shaders "<game folder>" --prepare-mode full
+.\vodka-continued.exe prepare-shaders "<game folder>" --prepare-mode full
 ```
 
 The CLI defaults to translation only. Full requests driver pipelines for eligible shaders. Balanced uses compute and previously drawn graphics shaders. Capture both output streams. Check exit code, shader and pipeline counts, skips and any reported failures. A successful command with zero containers or zero pipelines cannot prove preparation.

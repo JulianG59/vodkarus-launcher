@@ -49,6 +49,8 @@ pub enum PanelPosition {
     TopRight,
     BottomLeft,
     BottomRight,
+    TopCenter,
+    BottomCenter,
 }
 
 impl PanelPosition {
@@ -57,6 +59,8 @@ impl PanelPosition {
             1 => Self::TopRight,
             2 => Self::BottomLeft,
             3 => Self::BottomRight,
+            4 => Self::TopCenter,
+            5 => Self::BottomCenter,
             _ => Self::TopLeft,
         }
     }

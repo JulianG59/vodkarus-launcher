@@ -246,7 +246,7 @@ fn safe_issue_form_is_allowlisted_and_contains_no_report_data() {
     let url = reqwest::Url::parse(ISSUE_URL).unwrap();
     assert_eq!(url.scheme(), "https");
     assert_eq!(url.host_str(), Some("github.com"));
-    assert_eq!(url.path(), "/skuza-oss/vodka/issues/new");
+    assert_eq!(url.path(), "/JulianG59/vodkarus-launcher/issues/new");
     let fields: std::collections::HashMap<_, _> = url.query_pairs().collect();
     assert_eq!(fields.len(), 4);
     assert_eq!(fields["template"], "bug_report.yml");
@@ -414,6 +414,20 @@ fn source_tails_are_bounded_independent_and_chronological() {
             .1
             .contains("omitted")
     );
+}
+
+#[test]
+fn a_long_failure_line_keeps_its_start_and_no_half_path() {
+    let reason = "larp: host GPU failure: device removed (0x887A0006)";
+    let long = format!("{reason}{}", r"; list 1 at C:\Users\Some Body\file".repeat(400));
+    let kept = shortened(&long);
+    assert!(kept.starts_with(reason) && kept.len() <= FAILURE_LINE_BYTES + 80);
+    let (start, note) = kept.split_once(" [the other ").unwrap();
+    assert!(start.ends_with(r"C:\Users\Some Body\file"), "{start}");
+    assert_eq!(note, format!("{} bytes of this line left out]", long.len() - start.len()));
+    assert_eq!(shortened(reason), reason);
+    // Characters of more than one byte at the limit.
+    assert!(shortened(&format!("a, {}", "李".repeat(MAX_LINE_BYTES))).starts_with("a [the other"));
 }
 
 fn play_line(history: &mut History, source: &'static str, text: &str, crash: Option<&Crash>) {

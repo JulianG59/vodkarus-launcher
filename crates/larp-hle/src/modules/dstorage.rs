@@ -607,14 +607,6 @@ struct Scheduling {
     zlib_reclaim: bool,
 }
 
-fn storage_opt_in(value: Option<&str>) -> bool {
-    value.is_some_and(|v| ["1", "on", "true", "yes"].iter().any(|s| v.trim().eq_ignore_ascii_case(s)))
-}
-
-fn storage_default_on(value: Option<&str>) -> bool {
-    !value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
-}
-
 impl Scheduling {
     fn ram_pressure_handler(&self) -> Option<fn(bool)> {
         self.zlib_reclaim.then_some(|low| {
@@ -627,13 +619,13 @@ impl Scheduling {
     fn from_env(get: impl Fn(&str) -> Option<String>) -> Self {
         Self {
             // Explicit worker priority and the audio priority opt-out win.
-            shield: storage_default_on(get("LARP_DSTORAGE_SHIELD").as_deref())
+            shield: !larp_core::switch::is_off(get("LARP_DSTORAGE_SHIELD").as_deref())
                 && get("LARP_DSTORAGE_PRIORITY").is_none()
                 && !matches!(get("LARP_AUDIO_PRIORITY").as_deref().map(str::trim), Some("0" | "off")),
-            barrier_prio: storage_default_on(get("LARP_DSTORAGE_BARRIER_PRIO").as_deref()),
-            land_protect: storage_default_on(get("LARP_DSTORAGE_LAND_PROTECT").as_deref()),
-            topology_v2: storage_opt_in(get("LARP_DSTORAGE_TOPOLOGY_V2").as_deref()),
-            zlib_reclaim: storage_opt_in(get("LARP_DSTORAGE_ZLIB_RECLAIM").as_deref()),
+            barrier_prio: !larp_core::switch::is_off(get("LARP_DSTORAGE_BARRIER_PRIO").as_deref()),
+            land_protect: !larp_core::switch::is_off(get("LARP_DSTORAGE_LAND_PROTECT").as_deref()),
+            topology_v2: larp_core::switch::is_on(get("LARP_DSTORAGE_TOPOLOGY_V2").as_deref()),
+            zlib_reclaim: larp_core::switch::is_on(get("LARP_DSTORAGE_ZLIB_RECLAIM").as_deref()),
         }
     }
 }
@@ -658,8 +650,7 @@ struct Lanes {
     /// A worker waited for staging space since the last wake.
     starved: bool,
     /// Weighted round robin: each class's virtual time (bytes × cost), and
-    /// the time of the last start; within a class, the lane clock of the
-    /// last start.
+    /// the weighted start times for newly active classes and lanes.
     clock: [u64; 4],
     now: u64,
     lane_now: [u64; 4],
@@ -909,6 +900,9 @@ fn scheduler() -> Option<&'static Scheduler> {
         );
         #[cfg(feature = "diagnostics")]
         larp_gpu::on_report(stats::report);
+        larp_gpu::pager::install_reclaim_probe(|at, len| {
+            SCHEDULER.get().is_none_or(|s| s.may_write(at, len))
+        });
         if let Some(report) = policy.ram_pressure_handler() {
             larp_gpu::on_ram_pressure(report);
         }
@@ -981,7 +975,7 @@ enum ReadBoost {
 // configured worker counts and dedicated background placement.
 fn starvation_guard(value: Option<&str>, threads: usize, ecores: usize, explicit: bool, topology_v2: bool) -> bool {
     !explicit && (threads <= 12 || (topology_v2 && threads <= 16)) && ecores == 0
-        && storage_default_on(value)
+        && !larp_core::switch::is_off(value)
 }
 
 // Reader slots count successful spawns, so the first helper always follows
@@ -1288,7 +1282,7 @@ impl Lanes {
         // A full worker probe must never transfer one request's wait to a
         // different lane. Serve fronts at the bypass bound first, breaking
         // ties by the same weighted order as ordinary work.
-        let ((can_bypass, _), winner, bytes) = self
+        let ((can_bypass, (mut arrival, winner_class, mut lane_now, _)), winner, bytes) = self
             .lanes
             .iter()
             .filter_map(|(&id, l)| {
@@ -1298,7 +1292,18 @@ impl Lanes {
             })
             .min_by_key(|&(k, ..)| k)?;
 
+        // Charge the read we start, but let new queues join at the weighted
+        // front. A forced start at the bypass cap can be ahead of both the
+        // earliest class and the earliest lane in its own class.
         let ordinary = if fits(bytes) {
+            if !can_bypass {
+                for other in self.lanes.values().filter(|l| !l.reads.is_empty()) {
+                    arrival = arrival.min(clock[other.class]);
+                    if other.class == winner_class {
+                        lane_now = lane_now.min(other.clock);
+                    }
+                }
+            }
             winner
         } else {
             let next = if can_bypass {
@@ -1322,12 +1327,18 @@ impl Lanes {
                 return None;
             };
 
-            // Every earlier front was skipped for lack of space. Count only
-            // actual starts, never failed probes or a priority change.
+            // The arrival time stays at the winner. For the class we
+            // actually serve, include any earlier lanes skipped here.
+            let (_, admitted_class, admitted_time, _) = admitted;
+            lane_now = admitted_time;
+            // Count only actual starts, never failed probes or a priority change.
             for lane in self.lanes.values_mut() {
                 if let Some((seq, ..)) = lane.reads.front()
                     && key(lane, *seq) < admitted
                 {
+                    if lane.class == admitted_class {
+                        lane_now = lane_now.min(lane.clock);
+                    }
                     lane.bypasses += 1;
                     stats::bypassed(lane.bypasses);
                 }
@@ -1364,9 +1375,15 @@ impl Lanes {
         lane.running.insert(seq, request.address_destination());
         self.staged += staging;
         let size = u64::from(request.destination_size.max(request.source_size)).max(1);
-        self.now = self.clock[class];
+        self.now = arrival;
         self.clock[class] += size * COST[class];
-        self.lane_now[class] = arrival_floor.unwrap_or(lane.clock);
+        // Realtime FIFO uses zero in the sort key. Preserve the actual
+        // winner's clock, including when a polled lane ran in its place.
+        self.lane_now[class] = if barrier_prio && class == 3 {
+            arrival_floor.unwrap_or(lane.clock)
+        } else {
+            lane_now
+        };
         lane.clock += size;
         // No other lane can change under the scheduler lock. The queue
         // depth before this pop is exactly one above the published depth.
@@ -1748,12 +1765,30 @@ pub fn destination_in_flight(at: usize, len: usize) -> bool {
     in_flight(&scheduler.lock(), at, len)
 }
 
+impl Scheduler {
+    /// The sweep holds the pager lock. Leave a destination alone until
+    /// we can check every queue without waiting.
+    fn may_write(&self, at: usize, len: usize) -> bool {
+        let Ok(lanes) = self.lanes.try_lock() else { return true };
+        scan_destinations(&lanes, at, len, |batch| batch.try_lock().ok())
+    }
+}
+
 fn in_flight(lanes: &Lanes, at: usize, len: usize) -> bool {
+    scan_destinations(lanes, at, len, |batch| Some(batch.lock().unwrap_or_else(|e| e.into_inner())))
+}
+
+fn scan_destinations(
+    lanes: &Lanes,
+    at: usize,
+    len: usize,
+    lock: impl Fn(&Mutex<Batch>) -> Option<MutexGuard<'_, Batch>>,
+) -> bool {
     let end = at.saturating_add(len.max(1));
     let meets = |d: Option<(usize, usize)>| d.is_some_and(|(a, n)| a < end && at < a.saturating_add(n.max(1)));
     lanes.lanes.values().any(|l| {
         let pending = {
-            let batch = l.unsubmitted.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(batch) = lock(&l.unsubmitted) else { return true };
             batch.destinations.any(batch.commands.len(), at, end, |range| {
                 batch.commands[range]
                     .iter()
@@ -3077,6 +3112,7 @@ mod queue_tests {
         push_read(&mut lanes, 2, 16);
         let second = lanes.start_read(true, false).unwrap();
         assert_eq!(second.lane, 1);
+        assert_eq!(lanes.lane_now[3], 64);
         lanes.finish(&second, Ok(()));
 
         // 2. A small polled lane (lane 3) wins at once even while the FIFO winner
@@ -3087,6 +3123,7 @@ mod queue_tests {
         assert_eq!(sync_small.state().result(0, || 10_000), E_PENDING);
         let escaped = lanes.start_read(true, false).unwrap();
         assert_eq!(escaped.lane, 3);
+        assert_eq!(lanes.lane_now[3], 128);
         assert_eq!(lanes.barrier_overrides, 1);
         lanes.finish(&escaped, Ok(()));
 
@@ -3121,16 +3158,6 @@ mod queue_tests {
         let second_wrr = wrr.start_read(true, false).unwrap();
         assert_eq!(second_wrr.lane, 2);
         wrr.finish(&second_wrr, Ok(()));
-    }
-
-    #[test]
-    fn storage_topology_v2_requires_an_explicit_opt_in() {
-        for value in [None, Some(""), Some("0"), Some("off"), Some("false"), Some("unknown")] {
-            assert!(!storage_opt_in(value));
-        }
-        for value in ["1", " on ", "TRUE", "Yes"] {
-            assert!(storage_opt_in(Some(value)));
-        }
     }
 
     #[test]
@@ -3637,6 +3664,32 @@ mod queue_tests {
         assert!(!in_flight(&scheduler.lock(), 0x2000, 0x4000));
     }
 
+    #[test]
+    fn reclaim_probe_keeps_busy_and_pending_destinations() {
+        let mut lanes = test_lanes(STAGING);
+        let lane = Lane::new(0, 4);
+        let pending = lane.unsubmitted.clone();
+        lanes.lanes.insert(1, lane);
+        let scheduler = Scheduler { lanes: Mutex::new(lanes), work: Condvar::new(), finished: Condvar::new() };
+        let lanes = scheduler.lock();
+        assert!(scheduler.may_write(0x1000, 64));
+        drop(lanes);
+        let batch = pending.lock().unwrap();
+        assert!(scheduler.may_write(0x1000, 64));
+        drop(batch);
+        assert!(!scheduler.may_write(0x1000, 64));
+        let request = Request { destination: 0x1000 as *mut c_void, ..test_req(64, 0) };
+        scheduler.enqueue(1, &pending, Command::Read(QueuedRequest::new(request), None));
+        assert!(scheduler.may_write(0x103f, 1));
+        assert!(!scheduler.may_write(0x1040, 1));
+        scheduler.lock().submit(1);
+        assert!(scheduler.may_write(0x1000, 64));
+        let job = scheduler.lock().start().unwrap();
+        assert!(scheduler.may_write(0x1000, 64));
+        scheduler.lock().finish(&job, Ok(()));
+        assert!(!scheduler.may_write(0x1000, 64));
+    }
+
     fn compare_destination_scans(lanes: &Lanes) {
         let probes = (0..100).map(|i| (i * 256, 0)).chain([
             (0, usize::MAX), (1, 255), (255, 2), (4097, 1), (0x10000, 64),
@@ -3868,6 +3921,79 @@ mod queue_tests {
         let now_fits = lanes.start().expect("lane 1 fits once staging freed");
         assert_eq!(now_fits.lane, 1);
         lanes.finish(&now_fits, Ok(()));
+    }
+
+    #[test]
+    fn a_staging_bypass_keeps_new_queues_at_the_weighted_front() {
+        const MIB: u32 = 1 << 20;
+        let (bypassing, blocked, arriving) = (1, 2, 3);
+        // Equal clocks use class index, then submission order. A new
+        // Normal lane therefore wins the tie against blocked Realtime.
+        for (priorities, order) in [
+            ([-1, 1, 2], [blocked, arriving, blocked]),
+            ([1, 1, 1], [blocked, arriving, blocked]),
+            ([-1, 2, 0], [arriving, blocked, blocked]),
+        ] {
+            let mut lanes = test_lanes(64 << 20);
+            for (id, priority) in [bypassing, blocked, arriving].into_iter().zip(priorities) {
+                lanes.lanes.insert(id, Lane::new(priority, 8));
+            }
+            push_read(&mut lanes, bypassing, 40 * MIB);
+            let hold = lanes.start().unwrap();
+            push_read(&mut lanes, blocked, 32 * MIB);
+            push_read(&mut lanes, blocked, MIB);
+            push_read(&mut lanes, bypassing, MIB);
+            let bypass = lanes.start().unwrap();
+            assert_eq!(bypass.lane, bypassing);
+            push_read(&mut lanes, arriving, MIB);
+            lanes.finish(&bypass, Ok(()));
+            lanes.finish(&hold, Ok(()));
+
+            for expected in order {
+                let job = lanes.start().unwrap();
+                assert_eq!(job.lane, expected, "priorities {priorities:?}");
+                lanes.finish(&job, Ok(()));
+            }
+        }
+    }
+
+    #[test]
+    fn a_capped_front_keeps_its_turn_without_advancing_the_arrival_clock() {
+        let (hold, blocked, small, realtime, normal) = (1, 2, 3, 4, 5);
+        let mut lanes = test_lanes(64 << 20);
+        for (id, priority) in [
+            (hold, -1),
+            (blocked, 1),
+            (small, 1),
+            (realtime, 2),
+            (normal, 0),
+        ] {
+            lanes.lanes.insert(id, Lane::new(priority, 8));
+        }
+        push_read(&mut lanes, hold, 40 << 20);
+        let active = lanes.start().unwrap();
+        push_read(&mut lanes, blocked, 32 << 20);
+        for _ in 0..MAX_HOL_BYPASS {
+            push_read(&mut lanes, small, 1 << 20);
+            let job = lanes.start().unwrap();
+            assert_eq!(job.lane, small);
+            lanes.finish(&job, Ok(()));
+        }
+        push_read(&mut lanes, realtime, 1 << 20);
+        assert!(lanes.start().is_none());
+        lanes.finish(&active, Ok(()));
+        let capped = lanes.start().unwrap();
+        assert_eq!(capped.lane, blocked);
+        push_read(&mut lanes, normal, 1 << 20);
+        lanes.finish(&capped, Ok(()));
+
+        // Realtime was the weighted winner during the forced start.
+        // Normal joins at its clock and wins the ordinary class tie.
+        for expected in [normal, realtime] {
+            let job = lanes.start().unwrap();
+            assert_eq!(job.lane, expected);
+            lanes.finish(&job, Ok(()));
+        }
     }
 
     #[test]

@@ -12,21 +12,6 @@ macro_rules! percentages {
 
 pub(super) const EXTRA: &[Setting] = &[
     Setting {
-        key: "panel_position",
-        page: Page::Picture,
-        label: "Performance overlay position",
-        about: "Choose which corner of the screen shows the performance overlay.",
-        target: Target::PanelScale,
-        choices: &[
-            Choice { text: "top-left", value: PanelPosition::TopLeft as u32 as f64 },
-            Choice { text: "top-right", value: PanelPosition::TopRight as u32 as f64 },
-            Choice { text: "bottom-left", value: PanelPosition::BottomLeft as u32 as f64 },
-            Choice { text: "bottom-right", value: PanelPosition::BottomRight as u32 as f64 },
-        ],
-        when: When::Now,
-        env: Some("LARP_PANEL_POSITION"),
-    },
-    Setting {
         key: "menu_scale",
         page: Page::Picture,
         label: "Settings menu size",
@@ -35,16 +20,6 @@ pub(super) const EXTRA: &[Setting] = &[
         choices: percentages!(75, 80, 85, 90, 95, 100, 105, 110, 115),
         when: When::Now,
         env: Some("LARP_MENU_SCALE"),
-    },
-    Setting {
-        key: "overlay_opacity",
-        page: Page::Picture,
-        label: "Overlay opacity",
-        about: "Lower values show more of the game behind the performance overlay, settings and notices. Text stays solid.",
-        target: Target::PanelScale,
-        choices: percentages!(40, 45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100),
-        when: When::Now,
-        env: Some("LARP_OVERLAY_OPACITY"),
     },
 ];
 
@@ -89,7 +64,10 @@ mod tests {
 
     #[test]
     fn percentage_ranges_and_all_file_choices_are_unambiguous() {
-        for def in EXTRA {
+        let keys = ["panel_position", "menu_scale", "overlay_opacity"];
+        let mut covered = 0;
+        for def in super::super::definitions().filter(|def| keys.iter().any(|key| *key == def.key)) {
+            covered += 1;
             assert_eq!(parse(def, "default"), Some(None));
             assert_eq!(parse(def, "unknown"), None);
             assert!(def.choices.iter().any(|c| Some(c.text) == layer_default(def)));
@@ -97,6 +75,19 @@ mod tests {
                 assert_eq!(parse(def, choice.text), Some(Some(i)));
             }
             if def.key == "panel_position" {
+                let values: Vec<f64> = def.choices.iter().map(|c| c.value).collect();
+                assert_eq!(
+                    values,
+                    [PanelPosition::TopLeft, PanelPosition::TopRight, PanelPosition::BottomLeft, PanelPosition::BottomRight,
+                        PanelPosition::TopCenter, PanelPosition::BottomCenter]
+                        .map(|position| position as u32 as f64),
+                );
+                for choice in def.choices {
+                    let roundtrip = PanelPosition::from_index(choice.value as u32);
+                    assert_eq!(roundtrip as u32 as f64, choice.value, "{}", choice.text);
+                }
+                assert_eq!(parse(def, "top-center"), Some(Some(4)));
+                assert_eq!(parse(def, "bottom-center"), Some(Some(5)));
                 assert_eq!(parse(def, "middle"), None);
                 continue;
             }
@@ -112,5 +103,6 @@ mod tests {
                 assert_eq!(parse_panel_scale_env(&text, lo, hi), None);
             }
         }
+        assert_eq!(covered, keys.len());
     }
 }

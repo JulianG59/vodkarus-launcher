@@ -1,5 +1,5 @@
 /* ============================================================================
- * Vodkarus Launcher Design Tokens
+ * Launcher Design Tokens
  * ----------------------------------------------------------------------------
  * Edit any block below (or use the in-app Palette Studio) to re-skin the
  * entire desktop launcher. Every surface, border, ink, control, and status
@@ -43,20 +43,20 @@
 
 :root[data-theme="ember"] {
   color-scheme: dark;
-  --bg: #0c0b0a;
-  --bg-elevated: #141210;
-  --surface: #1c1917;
-  --surface-hover: #26221f;
-  --border: #2a2522;
-  --border-strong: #433b35;
-  --fg: #f5f2ee;
-  --fg-muted: #a89f96;
-  --fg-subtle: #736a62;
-  --accent: #f97316;
-  --accent-fg: #140900;
-  --ok: #4ade80;
-  --warn: #fbbf24;
-  --danger: #f87171;
+  --bg: #2a0f45;
+  --bg-elevated: #34154f;
+  --surface: #431c5e;
+  --surface-hover: #522570;
+  --border: #57306f;
+  --border-strong: #8a5aa6;
+  --fg: #fff4e8;
+  --fg-muted: #d9b6dd;
+  --fg-subtle: #b08cbd;
+  --accent: #ffb64d;
+  --accent-fg: #2a0f45;
+  --ok: #6ee7b0;
+  --warn: #ffdf7a;
+  --danger: #ff9aa8;
 }
 
 :root[data-theme="obsidian"] {
@@ -202,4 +202,116 @@
   --ok: #ffffff;
   --warn: #b8b8b8;
   --danger: #ffffff;
+}
+
+/* The view behind the header, and the far end of the accent gradient.
+ * --night is the ink of the palms and the header pills, --day the text on them. */
+:root,
+:root[data-theme="icarus"] {
+  --glow: #9a82ff;
+  --sky-top: #131418;
+  --sky-mid: #171522;
+  --sky-low: #241d3f;
+  --sky-end: #3a2d6b;
+  --sun: #8264ff;
+  --cloud: #2b2744;
+  --town: #15151d;
+  --lit: #9a82ff;
+  --sea: #17162a;
+  --night: #0c0d0f;
+  --nearer: #191b1f;
+  --day: #e6e7eb;
+}
+:root[data-theme="ember"] {
+  --glow: #ff6f86;
+  --sky-top: #5b2180;
+  --sky-mid: #e8437f;
+  --sky-low: #ff9150;
+  --sky-end: #ffc765;
+  --sun: #ffe08a;
+  --cloud: #ff8f86;
+  --town: #7b2467;
+  --lit: #ffd37a;
+  --sea: #c33a78;
+  --night: #2a0f45;
+  --nearer: #3b1353;
+  --day: #fff4e8;
+}
+:root[data-theme="obsidian"],
+:root[data-theme="zinc"],
+:root[data-theme="ink"] {
+  --glow: #c9c9c9;
+  --sky-top: #161616;
+  --sky-mid: #3c3c3c;
+  --sky-low: #7d7d7d;
+  --sky-end: #b5b5b5;
+  --sun: #f2f2f2;
+  --cloud: #8a8a8a;
+  --town: #262626;
+  --lit: #e6e6e6;
+  --sea: #4a4a4a;
+  --night: #0c0c0c;
+  --nearer: #181818;
+  --day: #f2f2f2;
+}
+:root[data-theme="paper"],
+:root[data-theme="chalk"] {
+  --glow: #3a3a38;
+  --sky-top: #4c5a68;
+  --sky-mid: #8f6f66;
+  --sky-low: #cf9d7d;
+  --sky-end: #ecc9a0;
+  --sun: #fff0cf;
+  --cloud: #d9ab94;
+  --town: #5b4c47;
+  --lit: #ffe9bd;
+  --sea: #8a6b60;
+  --night: #2b2623;
+  --nearer: #3a332f;
+  --day: #fdfdfc;
+}
+:root[data-theme="vice"] {
+  --glow: #ff86b4;
+  --sky-top: #1d0f3a;
+  --sky-mid: #7b2a8e;
+  --sky-low: #ff4d8d;
+  --sky-end: #ff9bb5;
+  --sun: #ffd0dc;
+  --cloud: #ff7fb0;
+  --town: #3a1656;
+  --lit: #7ff5e0;
+  --sea: #8e2b78;
+  --night: #0b0714;
+  --nearer: #1d132e;
+  --day: #fff6fb;
+}
+:root[data-theme="ocean"] {
+  --glow: #5ff0c0;
+  --sky-top: #06253a;
+  --sky-mid: #0f6f86;
+  --sky-low: #3fc7bd;
+  --sky-end: #c9f3d4;
+  --sun: #f3fbd6;
+  --cloud: #8fdcd2;
+  --town: #0d4358;
+  --lit: #ffe9a8;
+  --sea: #14788a;
+  --night: #06111a;
+  --nearer: #0d2233;
+  --day: #eef9ff;
+}
+:root[data-theme="leonida"] {
+  --glow: #ffc06a;
+  --sky-top: #3b1230;
+  --sky-mid: #a62f4f;
+  --sky-low: #ff7f45;
+  --sky-end: #ffc46b;
+  --sun: #ffe39a;
+  --cloud: #ff9a72;
+  --town: #571c35;
+  --lit: #ffd37a;
+  --sea: #a33a4c;
+  --night: #120a0d;
+  --nearer: #28171e;
+  --day: #fff5ee;
 }

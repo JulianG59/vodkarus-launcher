@@ -122,8 +122,8 @@ Stop on any failed collection. The collector prints the exact child path on succ
 $run = './scripts/virage/run-vodka-virage.ps1'
 $common = @{Profile=$profile; SuiteRoot=$suite; VirageDir=$virage; GameExe=$game; RunsDir=$private;
             CacheDir=$seed; TitleSettingsDir=$settings; DlssDir=$runtime; RuntimeSha256=$runtimePin}
-$a = @{Executable=(Join-Path $stageA 'vodkarus.exe'); Inventory=$inventoryA}
-$b = @{Executable=(Join-Path $stageB 'vodkarus.exe'); Inventory=$inventoryB}
+$a = @{Executable=(Join-Path $stageA 'vodka-continued.exe'); Inventory=$inventoryA}
+$b = @{Executable=(Join-Path $stageB 'vodka-continued.exe'); Inventory=$inventoryB}
 $scored = 'vodka-gate'
 $visual = 'vodka-visual-all-zones'
 $A1 = & $run @common @a -Role A -Track $scored
@@ -259,7 +259,7 @@ data. Do not sample the world clock, weather simulation or changing render size.
 | upscaler | LARP_UPSCALER or upscaler in settings.ini. Emit the resolved backend's lowercase choice, including "off" for the title upscaler. Resolve auto on the selected device. |
 | rr | LARP_RR or ray_reconstruction in settings.ini, resolved boolean. |
 | fg | LARP_FRAME_GENERATION or frame_generation in settings.ini. Emit true for an enabled multiplier (2x, 3x or 4x). |
-| frameCap | `LARP_FRAME_RATE` accepts integers from 1 to 1000 FPS (e.g. `120` to raise the cap above 60). Missing or invalid values, including `0`, fall back to `frame_rate` in `settings.ini`. A recorded `0` means no override was resolved. The game may still cap FPS. |
+| frameCap | `LARP_FRAME_RATE` accepts integers from 1 to 1000 FPS (e.g. `120` to raise the cap above 60). Missing or invalid values, including `0`, fall back to `frame_rate` in `settings.ini`, which is 60 when nothing is chosen. |
 | sync | Host vsync_requested() from LARP_VSYNC, false by default. |
 | hdr | LARP_HDR or hdr in settings.ini, resolved boolean. |
 | overrides | Sort remaining explicit graphics overrides by settings.rs key. Serialize each once as key=value with its resolved choice text. Exclude the dedicated fields above and below, paths, diagnostic switches and evidence variables. Emit [] when empty. |

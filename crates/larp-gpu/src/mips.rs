@@ -1804,8 +1804,26 @@ struct WorkQueue<T> {
 }
 
 struct QueueState<T> {
-    jobs: VecDeque<(T, crate::list::DetileQueued)>,
+    jobs: VecDeque<(T, QueuePressure)>,
     closed: bool,
+}
+
+enum QueuePressure {
+    Local { _marker: crate::list::DetileQueued },
+    Loaded(Arc<LoadedJob>),
+}
+
+impl Drop for QueuePressure {
+    fn drop(&mut self) {
+        // A worker pop or queue destruction may beat the first claim.
+        // Leave the snapshot available to its owner in either case.
+        if let Self::Loaded(job) = self
+            && !job.landing.claimed.load(Relaxed)
+            && let Some((_, marker)) = job.cell.lock().unwrap_or_else(|e| e.into_inner()).as_mut()
+        {
+            marker.take();
+        }
+    }
 }
 
 impl<T> WorkQueue<T> {
@@ -1820,14 +1838,27 @@ impl<T> WorkQueue<T> {
     // Producers may hold the handle lock. Never wait for capacity: return
     // the job so mandatory work can run inline after that lock is released.
     fn try_push(&self, job: T) -> Result<(), (Given, T)> {
+        self.try_push_reclaiming(job, |_| false, |_| QueuePressure::Local { _marker: crate::list::DetileQueued::new() })
+    }
+
+    fn try_push_reclaiming(
+        &self,
+        job: T,
+        stale: impl Fn(&T) -> bool,
+        mark: impl FnOnce(&T) -> QueuePressure,
+    ) -> Result<(), (Given, T)> {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if state.closed {
             return Err((Given::Stopped, job));
         }
         if state.jobs.len() >= self.capacity {
-            return Err((Given::Full, job));
+            state.jobs.retain(|(queued, _)| !stale(queued));
+            if state.jobs.len() >= self.capacity {
+                return Err((Given::Full, job));
+            }
         }
-        state.jobs.push_back((job, crate::list::DetileQueued::new()));
+        let marker = mark(&job);
+        state.jobs.push_back((job, marker));
         drop(state);
         self.ready.notify_one();
         Ok(())
@@ -2759,10 +2790,10 @@ struct Store {
 fn dropped_mips_share_only_matching_retirement_points() {
     let mut store = Store::default();
     for _ in 0..1024 {
-        store.note_drop(7, 10, 64);
+        Store::note_drop(&mut store.going, 7, 10, 64);
     }
-    store.note_drop(8, 10, 32);
-    store.note_drop(8, 11, 16);
+    Store::note_drop(&mut store.going, 8, 10, 32);
+    Store::note_drop(&mut store.going, 8, 11, 16);
     assert_eq!(store.going.len(), 3);
     for (finished, frame, expected) in [(6, 14, 65584), (7, 13, 48), (8, 13, 16), (8, 14, 0)] {
         let pending: u64 = store.going.iter()
@@ -2774,15 +2805,15 @@ fn dropped_mips_share_only_matching_retirement_points() {
 
 impl Store {
     // trim only needs the total bytes for each retirement point.
-    fn note_drop(&mut self, started: u64, frame: u64, bytes: u64) {
-        if let Some((last, at, total)) = self.going.back_mut()
+    fn note_drop(going: &mut VecDeque<(u64, u64, u64)>, started: u64, frame: u64, bytes: u64) {
+        if let Some((last, at, total)) = going.back_mut()
             && *last == started && *at == frame
             && let Some(sum) = total.checked_add(bytes)
         {
             *total = sum;
             return;
         }
-        self.going.push_back((started, frame, bytes));
+        going.push_back((started, frame, bytes));
     }
 
     /// The texture of `name` for a change of a handle of description `key`
@@ -2880,7 +2911,7 @@ impl Store {
         read: impl FnOnce() -> (u64, Option<crate::cardmem::Figures>),
     ) {
         if self.looked == Some((frame, sample)) {
-            self.trim_to_limit(frame);
+            self.trim_to_limit(frame, 0);
             return;
         }
         let (sample, figures) = read();
@@ -2890,78 +2921,71 @@ impl Store {
         let Some((limit, asked)) = kept_budget(figures, kept_cap()) else {
             premise(KEPT_NO_BUDGET, || "the system reports no budget for the card's memory: nothing is kept".into());
             self.limit = 0;
-            self.trim_to_limit(frame);
+            self.trim_to_limit(frame, 0);
             return;
         };
         self.limit = limit;
-        self.trim_to_limit(frame);
+        self.trim_for_budget(frame, asked, kept_holes);
+    }
+
+    fn trim_for_budget(&mut self, frame: u64, asked: u64, holes: impl FnOnce() -> Option<u64>) {
         let going: u64 = self.going.iter().map(|g| g.2).sum();
-        if going >= asked || self.kept.is_empty() {
-            return;
-        }
-        static CREDIT: OnceLock<Option<String>> = OnceLock::new();
-        let setting = CREDIT.get_or_init(|| std::env::var("LARP_KEPT_HOLES_CREDIT").ok());
-        let dedicated = crate::host::host().map_or(0, |h| h.adapter_memory());
-        let holes = if credits_holes(dedicated, setting.as_deref()) {
-            let Some([heaps, taken]) = crate::texheap::bytes() else { return };
-            heaps.saturating_sub(taken)
+        let excess = self.kept_bytes.saturating_sub(self.limit);
+        // A cap eviction can free its heap space immediately. Sample holes
+        // before dropping anything, then credit each eviction just once.
+        let short = if self.limit != 0 && !self.kept.is_empty() && asked.saturating_sub(going) > excess {
+            holes().map_or(0, |free| kept_deficit(asked, going, free))
         } else {
             0
         };
-        let mut short = kept_deficit(asked, going, holes);
-        while short > 0 {
+        self.trim_to_limit(frame, short);
+    }
+
+    fn trim_to_limit(&mut self, frame: u64, mut short: u64) {
+        while self.limit == 0 || self.kept_bytes > self.limit || short > 0 {
             let Some(bytes) = self.drop_oldest(frame) else { break };
             short = short.saturating_sub(bytes);
         }
     }
 
-    fn trim_to_limit(&mut self, frame: u64) {
-        while self.limit == 0 || self.kept_bytes > self.limit {
-            if self.drop_oldest(frame).is_none() {
-                break;
+    /// Detach matching kept textures in eviction order. The caller holds
+    /// their references until it has released the handles lock.
+    /// (LarpCity PR #5691: heap compaction.)
+    fn take_where(&mut self, frame: u64, which: impl Fn(&Stored) -> bool) -> Vec<Arc<Hosted>> {
+        let mut removed = Vec::new();
+        self.kept.retain(|_, name| {
+            let std::collections::hash_map::Entry::Occupied(entry) = self.by_name.entry(*name) else {
+                return true;
+            };
+            if !which(entry.get()) {
+                return true;
             }
-        }
+            let s = entry.remove();
+            Self::account_drop(&mut self.kept_bytes, &mut self.going, frame, s.bytes);
+            removed.push(s.hosted);
+            false
+        });
+        removed
     }
 
     /// The least recently kept texture leaves the store (counted): its
     /// bytes, none with nothing kept.
-    /// The kept textures `which` picks leave the store (counted, as
-    /// [`Store::drop_oldest`]'s): how many.
-    /// (LarpCity PR #5691: heap compaction.)
-    fn drop_where(&mut self, frame: u64, which: impl Fn(&Stored) -> bool) -> u64 {
-        let picked: Vec<u64> = self
-            .kept
-            .iter()
-            .filter(|(_, name)| self.by_name.get(name).is_some_and(&which))
-            .map(|(&since, _)| since)
-            .collect();
-        let mut dropped = 0;
-        for since in picked {
-            if let Some(name) = self.kept.remove(&since) {
-                self.drop_named(frame, name);
-                dropped += 1;
-            }
-        }
-        dropped
-    }
-
     fn drop_oldest(&mut self, frame: u64) -> Option<u64> {
         let (_, name) = self.kept.pop_first()?;
-        self.drop_named(frame, name)
+        let s = self.by_name.remove(&name)?;
+        Self::account_drop(&mut self.kept_bytes, &mut self.going, frame, s.bytes);
+        Some(s.bytes)
     }
 
-    /// Kept texture `name`, out of [`Store::kept`] already, leaves the store
-    /// (counted): its bytes.
+    /// Account for one texture while walking the kept list in place.
     /// (LarpCity PR #5691: heap compaction.)
-    fn drop_named(&mut self, frame: u64, name: Name) -> Option<u64> {
-        let s = self.by_name.remove(&name)?;
-        self.kept_bytes = self.kept_bytes.saturating_sub(s.bytes);
-        self.note_drop(crate::host::started(), frame, s.bytes);
+    fn account_drop(kept_bytes: &mut u64, going: &mut VecDeque<(u64, u64, u64)>, frame: u64, bytes: u64) {
+        *kept_bytes = kept_bytes.saturating_sub(bytes);
+        Self::note_drop(going, crate::host::started(), frame, bytes);
         add(DROPPED, 1);
-        add(DROPPED_BYTES, s.bytes);
+        add(DROPPED_BYTES, bytes);
         crate::cardmem::add(crate::cardmem::KEPT_DROPPED, 1);
-        crate::cardmem::add(crate::cardmem::KEPT_DROPPED_BYTES, s.bytes);
-        Some(s.bytes)
+        crate::cardmem::add(crate::cardmem::KEPT_DROPPED_BYTES, bytes);
     }
 }
 
@@ -2975,6 +2999,17 @@ fn credits_holes(_dedicated: u64, setting: Option<&str>) -> bool {
         Some("0") => false,
         _ => true,
     }
+}
+
+fn kept_holes() -> Option<u64> {
+    static CREDIT: OnceLock<Option<String>> = OnceLock::new();
+    let setting = CREDIT.get_or_init(|| std::env::var("LARP_KEPT_HOLES_CREDIT").ok());
+    let dedicated = crate::host::host().map_or(0, |h| h.adapter_memory());
+    if !credits_holes(dedicated, setting.as_deref()) {
+        return Some(0);
+    }
+    let [heaps, taken] = crate::texheap::bytes()?;
+    Some(heaps.saturating_sub(taken))
 }
 
 fn kept_deficit(asked: u64, going: u64, holes: u64) -> u64 {
@@ -3170,7 +3205,7 @@ unsafe extern "C" {
     fn larp_d3d12ma_last_refusal() -> u32;
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
 struct Pressure {
     level: u32,
     over_target: bool,
@@ -3386,6 +3421,7 @@ struct Landing {
     done: Mutex<bool>,
     woke: Condvar,
     needed: AtomicBool,
+    claimed: AtomicBool,
     #[cfg(test)]
     waited: AtomicBool,
 }
@@ -3617,7 +3653,9 @@ struct LoadedDetile {
 
 struct LoadedJob {
     handle: u64,
-    cell: Mutex<Option<LoadedDetile>>,
+    // A loaded snapshot can leave the queue through the drain or release.
+    // Its pressure marker follows the snapshot until the first claim.
+    cell: Mutex<Option<(LoadedDetile, Option<crate::list::DetileQueued>)>>,
     landing: Arc<Landing>,
 }
 
@@ -3634,14 +3672,19 @@ impl LoadedJob {
     // owns the Arc (even while claimed), so its address cannot be reused.
     fn register(handle: u64, detile: LoadedDetile) -> Arc<Self> {
         let hosted = detile.hosted.clone();
-        let job = Arc::new(Self { handle, landing: detile.landing.clone(), cell: Mutex::new(Some(detile)) });
+        let job = Arc::new(Self { handle, landing: detile.landing.clone(), cell: Mutex::new(Some((detile, None))) });
         PENDING_LOADED.lock().unwrap_or_else(|e| e.into_inner()).insert(Arc::as_ptr(&hosted) as usize, job.clone());
         hosted.set_unlanded(true);
         job
     }
 
     fn claim(&self) -> Option<LoadedDetile> {
-        self.cell.lock().unwrap_or_else(|e| e.into_inner()).take()
+        let (detile, marker) = self.cell.lock().unwrap_or_else(|e| e.into_inner()).take()?;
+        drop(marker);
+        // The cell decides ownership. The queue only needs to know
+        // that it can never hand this snapshot to another worker.
+        self.landing.claimed.store(true, Relaxed);
+        Some(detile)
     }
 
     fn run(&self) {
@@ -3692,13 +3735,44 @@ pub(crate) fn land_needed() {
         NEEDED_ANY.store(false, Release);
         std::mem::take(&mut *jobs)
     };
-    for job in jobs {
-        // Leave unclaimed jobs on the worker queue once the budget is spent.
+    land_jobs(jobs, deadline);
+}
+
+fn land_jobs(mut jobs: Vec<Arc<LoadedJob>>, deadline: Instant) {
+    // A worker can already own the first snapshot. Use its remaining time
+    // to land independent textures before waiting on any of the workers.
+    // Reuse the queue in order and leave unclaimed jobs alone after expiry.
+    jobs.retain(|job| {
         if Instant::now() < deadline && let Some(detile) = job.claim() {
             run_loaded_detile(job.handle, detile);
-        } else if !job.landing.wait_timeout(deadline.saturating_duration_since(Instant::now())) {
+            false
+        } else {
+            true
+        }
+    });
+    for job in jobs {
+        if !job.landing.wait_timeout(deadline.saturating_duration_since(Instant::now())) {
             LAND_TIMEOUTS.fetch_add(1, Relaxed);
         }
+    }
+}
+
+impl WorkQueue<Arc<LoadedJob>> {
+    fn try_push_loaded(&self, job: Arc<LoadedJob>) -> Result<(), (Given, Arc<LoadedJob>)> {
+        // The drain or handle release can take a detile before its
+        // queue entry reaches a worker. Only sweep a full queue.
+        self.try_push_reclaiming(
+            job,
+            |queued| queued.landing.claimed.load(Relaxed),
+            |job| {
+                // Install only on acceptance. A drain may have claimed the
+                // snapshot before the producer even reached the queue.
+                if let Some((_, marker)) = job.cell.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                    *marker = Some(crate::list::DetileQueued::new());
+                }
+                QueuePressure::Loaded(job.clone())
+            },
+        )
     }
 }
 
@@ -3710,7 +3784,7 @@ fn send_loaded_detile(job: Arc<LoadedJob>) -> Result<(), Arc<LoadedJob>> {
         Workers::start("larp-detile", EARLY_MOST as usize, |job: Arc<LoadedJob>| job.run())
     });
     match workers {
-        Some(workers) => workers.queue.try_push(job).map_err(|(_, job)| job),
+        Some(workers) => workers.queue.try_push_loaded(job).map_err(|(_, job)| job),
         None => Err(job),
     }
 }
@@ -4741,16 +4815,25 @@ mod read_tests;
 mod volume_tests;
 
 #[cfg(test)]
+pub(crate) use loaded_tests::buffer as test_buffer;
+
+#[cfg(test)]
 mod loaded_tests {
     use super::*;
 
     // These tests exercise the actual drain and its shared OPS queue.
     static SERIAL: Mutex<()> = Mutex::new(());
+
+    fn serial() -> std::sync::MutexGuard<'static, ()> {
+        // Let each test report its own failure if a previous test panicked.
+        SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     const KEY: [u32; 14] = [3, 0, 0, 0, 64, 0, 64, 0x10001, 28, 1, 0, 1, 0, 0];
 
     // An inert, immortal COM buffer. Only AddRef and Release are used: no
     // device, driver, allocator or GPU is involved in testing Op::Upload.
-    fn buffer() -> ID3D12Resource {
+    pub(crate) fn buffer() -> ID3D12Resource {
         use std::ffi::c_void;
         use windows::core::{GUID, HRESULT, IUnknown_Vtbl, Interface, PCWSTR};
         type Ptr = *mut c_void;
@@ -4856,7 +4939,7 @@ mod loaded_tests {
 
     #[test]
     fn sent_does_not_block_while_mips_write_lock_is_held() {
-        let _serial = SERIAL.lock().unwrap();
+        let _serial = serial();
         let (handle, first) = queued_upload();
         let next = Hosted::for_compaction_test(2);
         let last = Hosted::for_compaction_test(3);
@@ -4900,7 +4983,7 @@ mod loaded_tests {
 
     #[test]
     fn release_cancels_only_its_own_in_flight_exchange() {
-        let _serial = SERIAL.lock().unwrap();
+        let _serial = serial();
         let (old, _) = queued_upload();
         field_names(old, false);
         let (mut r, _, hosted) = fixture();
@@ -4923,7 +5006,7 @@ mod loaded_tests {
 
     #[test]
     fn sent_drain_race_never_strands_notification() {
-        let _serial = SERIAL.lock().unwrap();
+        let _serial = serial();
         let (handle, first) = queued_upload();
         let rounds = 512;
         std::thread::scope(|scope| {
@@ -4980,7 +5063,7 @@ mod loaded_tests {
 
     #[test]
     fn needed_job_is_run_by_the_drain() {
-        let _guard = SERIAL.lock().unwrap();
+        let _guard = serial();
         let (job, hosted) = pending(upload);
         needed(&hosted);
         needed(&hosted);
@@ -4993,8 +5076,107 @@ mod loaded_tests {
     }
 
     #[test]
+    fn pressure_ends_on_claim_before_the_worker_pops() {
+        let _guard = serial();
+        let q = WorkQueue::new(3);
+        let (a, ha) = pending(upload);
+        let (b, hb) = pending(upload);
+        let (c, hc) = pending(upload);
+        let count = crate::list::DetileQueued::pending_for_test;
+        let before = count();
+        assert!(q.try_push_loaded(a.clone()).is_ok());
+        assert!(q.try_push_loaded(b.clone()).is_ok());
+        let queued = count();
+        let detile = a.claim().unwrap();
+        let claimed = count();
+        field_names(b.handle, false);
+        assert_removed(&hb);
+        let released = count();
+        // The registry can expose a job before its producer enqueues it.
+        c.run();
+        assert_uploaded(c.handle, &hc);
+        assert!(q.try_push_loaded(c).is_ok());
+        let late = count();
+        run_loaded_detile(a.handle, detile);
+        assert_uploaded(a.handle, &ha);
+        q.close();
+        while let Some(job) = q.pop() {
+            job.run();
+        }
+        assert!(take().is_empty());
+        assert_eq!(queued, before.map(|n| n + 2));
+        assert_eq!(claimed, before.map(|n| n + 1));
+        assert_eq!((released, late, count()), (before, before, before));
+    }
+
+    #[test]
+    fn pop_and_queue_drop_release_pressure_without_claiming() {
+        let _guard = serial();
+        let q = WorkQueue::new(2);
+        let (a, ha) = pending(upload);
+        let (b, hb) = pending(upload);
+        let count = crate::list::DetileQueued::pending_for_test;
+        let before = count();
+        assert!(q.try_push_loaded(a.clone()).is_ok());
+        assert!(q.try_push_loaded(b.clone()).is_ok());
+        let first = q.pop().unwrap();
+        let popped = count();
+        drop(q);
+        let discarded = count();
+        first.run();
+        assert_uploaded(a.handle, &ha);
+        b.run();
+        assert_uploaded(b.handle, &hb);
+        assert_eq!(popped, before.map(|n| n + 1));
+        assert_eq!((discarded, count()), (before, before));
+    }
+
+    #[test]
+    fn full_detile_queue_reclaims_claimed_jobs_in_place() {
+        let _guard = serial();
+        let q = WorkQueue::new(4);
+        let (a, ha) = pending(upload);
+        let (b, hb) = pending(upload);
+        let (c, hc) = pending(upload);
+        let (d, hd) = pending(upload);
+        let (released, hr) = pending(upload);
+        for job in [&a, &b, &released, &c] {
+            assert!(q.try_push_loaded(job.clone()).is_ok());
+        }
+        let (why, returned) = q.try_push_loaded(d.clone()).unwrap_err();
+        assert_eq!(why, Given::Full);
+        assert!(Arc::ptr_eq(&returned, &d));
+
+        // The drain has claimed b but has not published it. Releasing
+        // another handle also takes its snapshot out of the queue.
+        let detile = b.claim().unwrap();
+        field_names(released.handle, false);
+        assert_removed(&hr);
+        if let Err((why, _)) = q.try_push_loaded(returned) {
+            // Leave no pending handles for the next drain test.
+            for job in [&a, &b, &c, &d] {
+                field_names(job.handle, false);
+            }
+            panic!("expected a reclaimed detile slot, got {why:?}");
+        }
+        assert!(hb.unlanded() && take().is_empty());
+        run_loaded_detile(b.handle, detile);
+        assert_uploaded(b.handle, &hb);
+        q.close();
+        for (expected, texture) in [(a, ha), (c, hc), (d, hd)] {
+            let job = q.pop().unwrap();
+            assert!(Arc::ptr_eq(&job, &expected));
+            job.run();
+            assert_uploaded(job.handle, &texture);
+        }
+        assert!(q.pop().is_none());
+        b.run();
+        assert!(take().is_empty());
+    }
+
+    #[test]
     fn claimed_job_bounds_the_drain() {
-        let _guard = SERIAL.lock().unwrap();
+        let _guard = serial();
         let (job, hosted) = pending(upload);
         let (resume, hold) = mpsc::channel();
         let (claimed, ready) = mpsc::channel();
@@ -5020,7 +5202,7 @@ mod loaded_tests {
 
     #[test]
     fn claimed_jobs_share_one_drain_deadline() {
-        let _guard = SERIAL.lock().unwrap();
+        let _guard = serial();
         let (first, a) = pending(upload);
         let (second, b) = pending(upload);
         let (queued, c) = pending(upload);
@@ -5035,20 +5217,34 @@ mod loaded_tests {
         // on the test thread, which may itself have been descheduled.
         assert!(first.landing.waited.load(Relaxed));
         assert!(!second.landing.waited.load(Relaxed));
-        assert_eq!(LAND_TIMEOUTS.load(Relaxed), before + 3);
-        assert!(queued.cell.lock().unwrap().is_some());
+        assert_eq!(LAND_TIMEOUTS.load(Relaxed), before + 2);
+        // The third job can land while both earlier jobs are claimed.
+        assert_uploaded(queued.handle, &c);
+        queued.run();
         assert!(take().is_empty());
         run_loaded_detile(first.handle, first_detile);
         assert_uploaded(first.handle, &a);
         run_loaded_detile(second.handle, second_detile);
         assert_uploaded(second.handle, &b);
+    }
+
+    #[test]
+    fn expired_drain_leaves_unclaimed_work_for_the_worker() {
+        let _guard = serial();
+        let (queued, hosted) = pending(upload);
+        let before = LAND_TIMEOUTS.load(Relaxed);
+        land_jobs(vec![queued.clone()], Instant::now());
+        assert_eq!(LAND_TIMEOUTS.load(Relaxed), before + 1);
+        assert!(!queued.landing.waited.load(Relaxed));
+        assert!(queued.cell.lock().unwrap().is_some());
+        assert!(take().is_empty());
         queued.run();
-        assert_uploaded(queued.handle, &c);
+        assert_uploaded(queued.handle, &hosted);
     }
 
     #[test]
     fn pending_cleanup_survives_unwind_and_checks_job_identity() {
-        let _guard = SERIAL.lock().unwrap();
+        let _guard = serial();
         let (job, hosted) = pending(upload);
         let detile = job.claim().unwrap();
         assert!(remove_pending(&hosted, &Arc::new(Landing::default())).is_none());
@@ -5064,7 +5260,7 @@ mod loaded_tests {
 
     #[test]
     fn unused_job_is_not_forced() {
-        let _guard = SERIAL.lock().unwrap();
+        let _guard = serial();
         let (job, hosted) = pending(upload);
         land_needed();
         assert!(take().is_empty() && hosted.unlanded());
@@ -5075,7 +5271,7 @@ mod loaded_tests {
 
     #[test]
     fn no_upload_is_never_ready() {
-        let _guard = SERIAL.lock().unwrap();
+        let _guard = serial();
         let (job, hosted) = pending(|_| None);
         needed(&hosted);
         land_needed();
@@ -5093,7 +5289,7 @@ mod loaded_tests {
 
     #[test]
     fn released_handle_job_is_dropped() {
-        let _guard = SERIAL.lock().unwrap();
+        let _guard = serial();
         for claimed in [false, true] {
             let (job, hosted) = pending(upload);
             needed(&hosted);
@@ -5352,6 +5548,38 @@ mod kept_limit_tests {
         assert!(store.kept.is_empty() && store.by_name.is_empty());
         assert_eq!(store.kept_bytes, 0);
         assert_eq!(store.going.iter().map(|g| g.2).sum::<u64>(), 2 * bytes);
+    }
+
+    #[test]
+    fn a_cap_eviction_cannot_supply_the_same_space_twice() {
+        let unit = 16 << 20;
+        for (existing, expected) in [(0, 1), (unit, 2)] {
+            let mut store = super::Store::default();
+            for tick in 1..=3 {
+                keep(&mut store, tick, unit);
+            }
+            let oldest = std::sync::Arc::downgrade(&store.by_name[&store.kept[&1]].hosted);
+            store.limit = 2 * unit;
+            // The heap keeps its other allocations. The oldest texture's
+            // space becomes a hole as soon as its last reference goes.
+            store.trim_for_budget(10, 2 * unit, || {
+                Some(existing + if oldest.strong_count() == 0 { unit } else { 0 })
+            });
+            assert_eq!(store.kept_bytes, expected * unit);
+            assert_eq!(store.kept.keys().copied().collect::<Vec<_>>(), (4 - expected..=3).collect::<Vec<_>>());
+            assert_eq!(store.going.iter().map(|g| g.2).sum::<u64>(), (3 - expected) * unit);
+        }
+    }
+
+    #[test]
+    fn missing_heap_stats_still_enforce_the_kept_limit() {
+        let mut store = super::Store::default();
+        keep(&mut store, 1, 64);
+        keep(&mut store, 2, 64);
+        store.limit = 64;
+        store.trim_for_budget(10, 128, || None);
+        assert_eq!(store.kept_bytes, 64);
+        assert!(store.kept.contains_key(&2));
     }
 
     #[test]

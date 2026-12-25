@@ -213,7 +213,7 @@ pub fn use_console_timers() {
 
 /// LARP_DISABLE_ECOQOS=0 leaves execution speed to Windows while retaining
 /// the timer request. Supply the entire control mask in one process update.
-fn disable_ecoqos() {
+pub fn disable_ecoqos() {
     let setting = std::env::var("LARP_DISABLE_ECOQOS").ok();
     configure_throttling(setting.as_deref(), set_power_throttling);
 }

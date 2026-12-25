@@ -583,7 +583,7 @@ fn register_pro_audio() -> Option<ProAudio> {
 // boosting more workers can starve the threads they depend on.
 pub(crate) fn audio_mmcss() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| priority_opt_in(std::env::var("LARP_AUDIO_MMCSS").ok().as_deref()))
+    *ON.get_or_init(|| larp_core::switch::is_on(std::env::var("LARP_AUDIO_MMCSS").ok().as_deref()))
 }
 
 /// Keep the returned guard for the whole worker loop. XMA can opt out of
@@ -944,19 +944,12 @@ fn title_priority_max() -> Option<i32> {
     })
 }
 
-fn priority_opt_in(value: Option<&str>) -> bool {
-    value.is_some_and(|s| {
-        let s = s.trim();
-        s == "1" || s.eq_ignore_ascii_case("on") || s.eq_ignore_ascii_case("true")
-    })
-}
-
 /// Opt-in pending timing on this runtime. Adapted from ka1qux/clancy-larp
 /// 9be9ccf (GPL-3.0-or-later). Here list resets can be replayed by helpers,
 /// so the runner scopes the boost to the title's actual render phases.
 pub fn recording_priority_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| priority_opt_in(std::env::var("LARP_RECORD_PRIORITY").ok().as_deref()))
+    *ON.get_or_init(|| larp_core::switch::is_on(std::env::var("LARP_RECORD_PRIORITY").ok().as_deref()))
 }
 
 /// Preserve the title's priority cap and any priority change during a phase.
@@ -1533,16 +1526,6 @@ pub(crate) mod tests {
         let state = super::TITLE_BOOST.lock().unwrap();
         assert_eq!(state.disable, (mode == "title").then_some(false));
         assert_eq!(state.threads.len(), usize::from(mode == "title"));
-    }
-
-    #[test]
-    fn recording_priority_and_audio_mmcss_require_explicit_opt_in() {
-        for value in [None, Some("0"), Some("off"), Some("false"), Some("other")] {
-            assert!(!super::priority_opt_in(value));
-        }
-        for value in [" 1 ", "ON", "true"] {
-            assert!(super::priority_opt_in(Some(value)));
-        }
     }
 
     #[test]

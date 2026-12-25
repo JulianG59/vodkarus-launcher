@@ -1,6 +1,6 @@
 //! The Play card uses the same child-scoped evidence as the legacy exit notice.
 use super::{
-    Diagnostics, Kind, StartupError, fault_site, loader_failure_header, primary_exception, trapped_import,
+    DRIVE_LOST, Diagnostics, Kind, StartupError, fault_site, loader_failure_header, primary_exception, trapped_import,
 };
 use serde::Serialize;
 
@@ -70,7 +70,7 @@ struct Evidence<'a> {
     image: Option<ImageError>,
     unknown_build: bool,
     panic: bool,
-    archive: bool,
+    archive: Option<&'static str>,
     low_memory: bool,
     watchdog: bool,
     rtss_dlss_fg: bool,
@@ -79,6 +79,7 @@ struct Evidence<'a> {
     /// The log had one, but not its end.
     card_waited: bool,
     offset: Option<u64>,
+    native_mod: bool,
 }
 
 struct Rule(
@@ -121,11 +122,40 @@ const RTSS_STEPS: &[&str] = &[
 /// without frame generation. Other driver versions can have different offsets.
 const NVIDIA_SITES: [u64; 5] = [0x460b97, 0xfd8ab9, 0xb1722c, 0xb17200, 0x528d58];
 
+// A wait stopped by host::cardwait exits with DEVICE_REMOVED even when
+// the driver reported no removal. Read only the operation, before DRED
+// and debug messages. The timeout is configurable, including below 20 s.
+fn long_card_timeout(e: &Evidence<'_>) -> bool {
+    // A Unix runner may return only the low byte of the guest exit code.
+    if e.code != 0x887a_0005 && !(crate::platform::WRAPPED && e.code == 5) {
+        return false;
+    }
+    let operation = e.header.split(';').next().unwrap_or_default();
+    let Some((what, rest)) = operation.strip_prefix("host gpu failure: card wait for ")
+        .and_then(|s| s.split_once(" exceeded larp_card_wait_bound_s after "))
+    else {
+        return false;
+    };
+    !what.is_empty() && rest.split_once(" s, submissions started ")
+        .and_then(|(s, _)| s.parse::<u64>().ok())
+        .is_some_and(|s| s >= 20)
+}
+
+// A mod that hooks a function is on the stack of every caller, so it can be
+// innocent. The card shows an unknown cause as a possible one.
+const MOD_CAUSE: &str = "A native mod was running in the part of the game that crashed.";
+const MOD_STEPS: &[&str] = &[
+    "Turn off Native mods on the Mods page and play the same part again.",
+    "If the crash is gone, turn the mods back on one at a time.",
+    LOGS,
+];
+
 // Specific evidence precedes code-only fallbacks. One row per rule, first match wins.
 #[rustfmt::skip]
 const RULES: &[Rule] = &[
     Rule("http-init", |e| e.import.is_some_and(|i| i.eq_ignore_ascii_case("libHttpClient.GDK.dll!HCInitialize")), Likely, "The game could not start its HTTP client (libHttpClient.GDK.dll!HCInitialize).", &[VERIFY, UPDATE]),
     Rule("import", |e| e.import.is_some(), Likely, "A function required by the game was unavailable.", &[LOGS, VERIFY, UPDATE]),
+    Rule("gpu-wait", long_card_timeout, Likely, CARD_WAIT, &[SYSTEM, PROFILE]),
     Rule("gpu", |e| matches!(e.code, 0x887a_0005..=0x887a_0007) || e.header.starts_with("host gpu failure:"), Likely, "The graphics device stopped responding or became unavailable.", &[SYSTEM, PROFILE]),
     Rule("commit-limit", |e| e.header.starts_with("windows commit limit reached"), Likely, "Virtual memory ran out.", &["Close memory-intensive apps.", if crate::platform::WRAPPED { "Check available RAM and swap in System." } else { "Check that Windows manages the paging file and has free disk space." }]),
     Rule("llvm-memory", |e| e.header.starts_with("llvm error: out of memory"), Likely, "The compiler ran out of memory.", &["Close memory-intensive apps.", SYSTEM]),
@@ -135,19 +165,25 @@ const RULES: &[Rule] = &[
     Rule("malformed-image", |e| e.image == Some(ImageError::Malformed), Likely, "Vodkarus could not read the executable image.", &[SYSTEM, VERIFY]),
     Rule("load-image", |e| e.image == Some(ImageError::Load), Likely, "Windows could not load the cached game image.", &[LOGS, VERIFY, UPDATE]),
     Rule("panic", |e| e.panic, Likely, "Vodkarus stopped on an internal error.", &[UPDATE]),
-    Rule("archive", |e| e.archive, Likely, "The game repeatedly failed to read an archive.", &[VERIFY, "Check the storage drive for errors."]),
+    // Not the archive rule: its first step blames the game files.
+    Rule("drive-lost", |e| e.archive == Some(DRIVE_LOST), Likely, DRIVE_LOST, &["Check the storage drive for errors."]),
+    Rule("archive", |e| e.archive.is_some(), Likely, "The game repeatedly failed to read an archive.", &[VERIFY, "Check the storage drive for errors."]),
     Rule("low-memory", |e| e.low_memory, Likely, "Something is using memory the game needs, so the game could not start.", LOW_MEMORY_STEPS),
     Rule("gpu-wait", |e| e.watchdog && e.card_wait, Likely, CARD_WAIT, &[SYSTEM, PROFILE]),
     Rule("gpu-waited", |e| e.watchdog && e.card_waited, Likely, CARD_WAIT, &[SYSTEM, PROFILE]),
     Rule("watchdog", |e| e.watchdog, Likely, "The game may have timed out waiting for a frame or shader compilation.", &["Try Play again to reuse completed shaders.", "Close memory-intensive apps."]),
     Rule("rtss-dlss-fg", |e| e.rtss_dlss_fg, Likely, RTSS_CAUSE, RTSS_STEPS),
     Rule("nvidia-driver", |e| e.module == Some("nvwgf2umx.dll") && e.offset.is_some_and(|at| NVIDIA_SITES.contains(&at)), Likely, "The game crashed inside the NVIDIA driver. This address matches a fault in the background shader compiler in driver 621.47.", &["Try another NVIDIA driver version.", "Turning off frame generation may make this crash less likely."]),
+    Rule("native-mod", |e| e.native_mod && !matches!(e.script_fault, Some(0x3de5cea | 0x3de5030)), Unknown, MOD_CAUSE, MOD_STEPS),
     Rule("amd-compiler", |e| e.code == ACCESS && e.module == Some("amdxc64.dll"), Likely, "The crash occurred in the AMD shader compiler.", &[UPDATE, PROFILE]),
     Rule("frame-gen", |e| e.code == ACCESS && matches!(e.module, Some("nvwgf2umx.dll" | "sl.interposer.dll" | "mfgunlocker.dll" | "amd_fidelityfx_framegeneration_dx12.dll")), Likely, "The crash occurred in a graphics driver or frame generation component.", &[FRAME_GEN, SYSTEM]),
+    Rule("d3d12core", |e| e.code == ACCESS && e.module == Some("d3d12core.dll"), Unknown, "The crash occurred in the Direct3D 12 runtime (D3D12Core.dll).", &[if crate::platform::WRAPPED { "Check the runner and vkd3d-proton in System." } else { "Install the latest graphics driver." }, LOGS, SYSTEM]),
     Rule("mission-call", |e| e.script_fault == Some(0x3de5cea), Likely, "The game crashed while running a mission script.", &[BACK_UP_SAVES, "If this happened during the catering delivery, an earlier save may help. Load a save from before the previous mission, replay that mission, save, then restart the game."]),
     Rule("mission-read", |e| e.script_fault == Some(0x3de5030), Likely, "The game crashed while running a mission script.", &["Try the mission again.", BACK_UP_SAVES, "This crash seems more common on hard disks. One player got past it on an SSD. Try copying the game to an SSD and running it from there. Please include the crash log in your report.", LOGS]),
     Rule("access", |e| e.code == ACCESS, Unknown, "The game tried to access invalid memory. The cause is unknown.", &[LOGS, SYSTEM]),
     Rule("instruction", |e| e.code == 0xc000_001d, Unknown, "The processor encountered an invalid instruction.", &[SYSTEM, "Include your CPU model in the report."]),
+    Rule("heap", |e| e.code == 0xc000_0374, Unknown, "The game's memory was damaged earlier in the run (heap corruption). The address only shows where it was noticed.", &[LOGS, UPDATE]),
+    Rule("stack", |e| e.code == 0xc000_00fd, Unknown, "A game thread ran out of stack space.", &[LOGS, UPDATE]),
     Rule("breakpoint", |e| e.code == 0x8000_0003, Unknown, "The game stopped at a breakpoint or a failed internal check.", &[LOGS, VERIFY]),
     Rule("cpp", |e| e.code == 0xe06d_7363, Unknown, "The game or one of its components could not handle a C++ exception.", &[LOGS, UPDATE]),
     Rule("dxr", |e| e.code == 78, Likely, "The game could not use hardware ray tracing.", &[SYSTEM]),
@@ -193,6 +229,9 @@ pub(super) fn classify(
             && stack.rtss_dlss_fg(),
         card_wait: super::card_wait_at_fault(tail).is_some_and(|s| s >= 20),
         card_waited: diagnostics.waited_on_card(),
+        native_mod: fault == ACCESS
+            && matches!(super::last_unhandled(&lower), Some((ACCESS, _)))
+            && stack.native_mod(&diagnostics.mods),
         module,
         offset: site.map(|(_, offset)| offset),
         header: lower_header.strip_prefix("larp: ").unwrap_or(&lower_header),
@@ -205,7 +244,7 @@ pub(super) fn classify(
         panic: matches!(hex, 101 | 0xc000_0409)
             && ((diagnostics.panic.is_some() && tail.is_empty())
                 || tail.starts_with("larp: panic on thread ")),
-        archive: diagnostics.archive_hint(Kind::Play, code).is_some(),
+        archive: diagnostics.archive_hint(Kind::Play, code),
         low_memory: diagnostics.low_memory_crash(Kind::Play, code, tail),
         watchdog: matches!(fault, ACCESS | 0x8000_0003)
             && site.is_some_and(|(name, offset)| {
@@ -255,8 +294,13 @@ impl Crash {
     /// Says that the next runs record details (`gpu_details`), before the
     /// request for a report that ends the steps.
     pub(super) fn details_follow(&mut self) {
+        self.step_before_report(DETAILS);
+    }
+
+    /// Adds a step before the request for a report that ends the steps.
+    pub(super) fn step_before_report(&mut self, step: &'static str) {
         let last = self.next_steps.len().saturating_sub(1);
-        self.next_steps.insert(last, DETAILS);
+        self.next_steps.insert(last, step);
     }
 }
 
@@ -369,6 +413,23 @@ mod tests {
     }
 
     #[test]
+    fn d3d12core_fault_has_its_own_card_only_where_the_header_names_it() {
+        let header = "larp: unhandled exception 0xc0000005 at D3D12Core.dll+0x1d36be (read 0x8)";
+        for exit in [ACCESS, FAST_FAIL] {
+            let crash = card(exit, &[header], None);
+            assert_eq!((crash.id, crash.confidence), ("d3d12core", Unknown), "{exit:x}");
+            assert_eq!(crash.faulting_module.as_deref(), Some("d3d12core.dll"));
+            assert_eq!(crash.faulting_offset, Some(0x1d36be));
+            let advice = if crate::platform::WRAPPED { "vkd3d-proton" } else { "graphics driver" };
+            assert!(crash.next_steps[0].contains(advice));
+        }
+        // A stack frame is not the place of the fault.
+        assert_eq!(card(ACCESS, &["#0 d3d12core.dll+0x1d36be"], None).id, "access");
+        let other = "larp: unhandled exception 0xc0000005 at other.dll+0x18";
+        assert_eq!(card(ACCESS, &[other, "  #0 d3d12core.dll+0x1d36be"], None).id, "access");
+    }
+
+    #[test]
     fn fsr_frame_generation_faults_are_named_by_the_fault_site_only() {
         let fault = "larp: unhandled exception 0xc0000005 at amd_fidelityfx_framegeneration_dx12.dll+0x29ae (read 0x0)";
         let crash = card(ACCESS, &[fault], Some(0x1002));
@@ -386,6 +447,8 @@ mod tests {
             (0x8000_0003, "breakpoint"),
             (0xe06d_7363, "cpp"),
             (0xc000_001d, "instruction"),
+            (0xc000_0374, "heap"),
+            (0xc000_00fd, "stack"),
             (0x887a_0005, "gpu"),
             (0x887a_0006, "gpu"),
             (0x887a_0007, "gpu"),
@@ -413,6 +476,17 @@ mod tests {
         assert!(json["exceptionCode"].is_null());
         assert!(card(0x887A_0007, &lines, None).removal_reason.is_none());
         assert!(card(0x887A_0005, &lines[..1], None).removal_reason.is_none());
+    }
+
+    #[test]
+    fn heap_corruption_names_the_code_and_not_the_module_that_noticed_it() {
+        let line = "larp: unhandled exception 0xc0000374 at ntdll.dll+0x1234";
+        for exit in [0xc000_0374, FAST_FAIL] {
+            let crash = card(exit, &[line], Some(0x10de));
+            assert_eq!((crash.id, crash.confidence), ("heap", Unknown), "{exit:x}");
+            assert!(!crash.likely_cause.contains("ntdll"));
+            assert_eq!(crash.next_steps, [LOGS, UPDATE, REPORT]);
+        }
     }
 
     #[test]
@@ -519,7 +593,7 @@ mod tests {
             compatibility_mode: false,
             diagnostics: Diagnostics::default(),
         };
-        let (message, startup, crash) = diagnose_exit(Kind::Play, &report, temp.path(), temp.path(), None);
+        let (message, _, startup, crash) = diagnose_exit(Kind::Play, &report, temp.path(), temp.path(), None);
         let crash = crash.unwrap();
         assert_eq!(startup, None);
         assert!(message.contains("NVIDIA / Frame Gen driver"));
@@ -536,6 +610,36 @@ mod tests {
         // A fault without a site still names the primary code.
         let crash = card(FAST_FAIL, &["larp: unhandled exception 0xc0000005 at 0x7ff612340000"], None);
         assert_eq!((crash.id, crash.exception_code, crash.faulting_module), ("access", Some(ACCESS), None));
+    }
+
+    #[test]
+    fn the_runtime_can_end_a_long_card_wait_before_the_title_watchdog() {
+        let timeout = "larp: host GPU failure: card wait for the relay exceeded LARP_CARD_WAIT_BOUND_S \
+            after 30 s, submissions started 12, finished 2; no GPU diagnostics requested.";
+        let removed = 0x887a_0005;
+        let wait = card(removed, &[timeout], None);
+        assert_eq!(wait.id, "gpu-wait");
+        assert_eq!(wait.likely_cause, CARD_WAIT);
+        assert_eq!(wait.exit_code, Some(removed));
+        let wrapped = card(5, &[timeout], None);
+        assert_eq!(wrapped.id, if crate::platform::WRAPPED { "gpu-wait" } else { "gpu" });
+        assert_eq!(wrapped.exit_code, Some(5));
+        assert_ne!(card(5, &[], None).id, "gpu-wait");
+        let at_limit = timeout.replace("30 s", "20 s");
+        assert_eq!(card(removed, &[&at_limit], None).id, "gpu-wait");
+
+        let hung = "larp: host GPU failure: device removed while checking relay fences; device removed: Hung (0x887A0006)";
+        for other in [
+            timeout.replace("30 s", "19 s"),
+            timeout.replace("30 s", "30 ms"),
+            format!("{hung}; debug layer: {timeout}"),
+        ] {
+            assert_eq!(card(removed, &[&other], None).id, "gpu", "{other}");
+        }
+        assert_eq!(card(5, &[hung], None).id, "gpu");
+        assert_eq!(card(removed, &[timeout, hung], None).id, "gpu");
+        assert_eq!(card(removed, &[&format!("title said: {timeout}")], None).id, "gpu");
+        assert_eq!(card(0x887a_0006, &[timeout], None).id, "gpu");
     }
 
     #[test]
@@ -706,6 +810,29 @@ mod tests {
         assert_eq!(unknown.exit_code, None);
         assert_eq!(unknown.confidence, Unknown);
         assert!(RULES.iter().all(|r| !r.4.is_empty()));
+    }
+
+    #[test]
+    fn a_lost_drive_does_not_send_the_player_to_verify_the_game_files() {
+        let read = |hr: &str| {
+            format!(
+                "WARN larp_hle::modules::dstorage: dstorage: request failed: reading the source \
+                 options=0x1 archive=\"packs.rpf\" offset=4096 source_size=21588 read=0 \
+                 destination_size=31008 intermediate_size=0 tag=0 name=\"\" hr={hr}"
+            )
+        };
+        let stop = "larp: unhandled exception 0x80000003 at larp-image-b99f876b74d4a77f.dll+0x4da6315";
+        let lost = card(0x8000_0003, &[&read("0x800701b1"), &read("0x8007048f"), stop], None);
+        assert_eq!((lost.id, lost.likely_cause), ("drive-lost", DRIVE_LOST));
+        assert!(!lost.next_steps.contains(&VERIFY));
+        // Bytes that arrived but do not decode still point at the files.
+        let bad = read("0x8007000d").replace(
+            "reading the source options=0x1",
+            "zlib (invalid stored block lengths) options=0x1",
+        );
+        let bad = bad.replace("read=0", "read=21588");
+        let files = card(0x8000_0003, &[&bad, &bad, stop], None);
+        assert_eq!((files.id, files.next_steps[0]), ("archive", VERIFY));
     }
 
     #[test]

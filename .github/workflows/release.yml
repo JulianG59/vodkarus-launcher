@@ -1,0 +1,104 @@
+name: Release
+
+# The launcher updates from GTA Hub, not from GitHub: see docs/development/fork-release.md.
+# Builds the package on GitHub. Run it from the Actions tab, after raising
+# the version on main. Without "publish" it only keeps the package as an artifact.
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the release (off builds and checks only)
+        type: boolean
+        default: false
+      notes:
+        description: Release notes (empty lists the commits)
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+
+jobs:
+  check:
+    uses: ./.github/workflows/check.yml
+
+  package:
+    runs-on: windows-2025
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: powershell
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - name: Install pnpm
+        run: npm install --global pnpm@11.21.0
+      # Another DXC version compiles different bytes, and the package check
+      # refuses them. Reuse the files of the last release, whose sources match.
+      - name: Take the shader replacements of the last release
+        run: |
+          $tag = gh release view --json tagName -q .tagName
+          if ($LASTEXITCODE -or -not $tag) { throw 'No earlier release' }
+          git diff --quiet $tag HEAD -- shaders
+          if ($LASTEXITCODE) { throw "shaders/ changed since $tag. Build this release locally." }
+          gh release download $tag -p vodka-continued-win64.zip -p SHA256SUMS.txt -D $env:RUNNER_TEMP
+          if ($LASTEXITCODE) { throw 'Download failed' }
+          $zip = Join-Path $env:RUNNER_TEMP 'vodka-continued-win64.zip'
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          if (-not (Select-String -Quiet -SimpleMatch $hash (Join-Path $env:RUNNER_TEMP 'SHA256SUMS.txt'))) { throw 'Wrong checksum' }
+          Expand-Archive $zip (Join-Path $env:RUNNER_TEMP 'last')
+          $from = Get-ChildItem (Join-Path $env:RUNNER_TEMP 'last') -Recurse -Directory -Filter shader-replace | Select-Object -First 1
+          New-Item -ItemType Directory -Force target | Out-Null
+          Copy-Item $from.FullName target\shader-replace -Recurse
+          # The build compiles a file again only when its source is newer.
+          Get-ChildItem target\shader-replace -Recurse -File | ForEach-Object { $_.LastWriteTime = Get-Date }
+      - name: Build the package
+        run: .\scripts\build-release.ps1 -SkipInstaller
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vodka-continued-win64
+          path: |
+            dist/vodka-continued-win64.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    if: inputs.publish
+    needs: [check, package]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      NOTES: ${{ inputs.notes }}
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: vodka-continued-win64
+          path: dist
+      - name: Publish
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)".*/\1/p' apps/larp/Cargo.toml | head -n 1)
+          [ -n "$version" ]
+          # The file is written on Windows, with its line endings.
+          tr -d '\r' < dist/SHA256SUMS.txt | (cd dist && sha256sum -c -)
+          notes=(--generate-notes)
+          if [ -n "$NOTES" ]; then notes=(--notes "$NOTES"); fi
+          gh release create "vodka-continued-$version" dist/vodka-continued-win64.zip dist/SHA256SUMS.txt \
+            --target "$GITHUB_SHA" --title "Vodka Continued $version" --latest "${notes[@]}"

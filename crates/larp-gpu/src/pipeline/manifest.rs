@@ -1,5 +1,5 @@
-//! The warm manifest: for each title pipeline made in an earlier run of the
-//! same build, the name of its blob on disk (`super::blobs::name`), so that a
+//! The warm manifest: for each title pipeline made in an earlier run with the
+//! same pipeline code, the name of its blob on disk (`super::blobs::name`), so that a
 //! start after the first passes over a pipeline made only for its blob
 //! (`super::make`, `Pending::make`) without translating its shaders or
 //! describing its host pipeline (`HostPipeline::new`) to learn that name.
@@ -10,9 +10,9 @@
 //! (skuza-oss/vodka#1314).
 //!
 //! A blob's name is a hash of the host description, which follows from the
-//! title pipeline's key only for one build of everything between them: the
-//! executable (translator, root signatures, the host's description of the
-//! state), the translation's settings ([`translation_settings`]), the
+//! title pipeline's key only for one state of everything between them: the
+//! code that makes a name (translator, root signatures, the host's description
+//! of the state; `build.rs`, [`PIPELINE_CODE`]), the translation's settings ([`translation_settings`]), the
 //! screen effects left out (`crate::shader_cache::postfx_asked`), the
 //! shader replacements, the static samplers' places (`super::samplers`), the
 //! host's D3D12 runtime and the environment's switches. The file holds a hash
@@ -21,6 +21,13 @@
 //! kept ([`note`]). A pipeline passed over by the manifest still has its blob
 //! checked on disk (`super::blobs::on_disk`), so a missing or deleted blob is
 //! made as before.
+//!
+//! An update that leaves that code alone keeps the manifest. What the list of
+//! sources in `build.rs` misses is caught by a [`Trial`]: every run describes a
+//! few hundred of the listed pipelines after all and drops the whole manifest
+//! if their names are others. A wrong entry costs a warm-up, never a picture:
+//! only pipelines made for their blob alone are passed over, and one that a
+//! draw asks for is always described.
 //!
 //! Each `warm-manifest-v2-<identity>.bin` beside the blobs holds [`MAGIC`], the
 //! identity (32 bytes), then records in strictly increasing key order. Each
@@ -40,7 +47,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, Once, OnceLock};
 
 use larp_shader::emit::Strips;
@@ -55,6 +62,8 @@ const VERSION: &[u8] = b"warm-manifest-v2";
 const IDENTITY: usize = 32;
 const HEADER: usize = MAGIC.len() + IDENTITY;
 const RECORD: usize = 32;
+/// The digest of the sources a blob's name follows from (`build.rs`).
+const PIPELINE_CODE: &str = env!("LARP_PIPELINE_CODE");
 
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, logging, UI/presentation toggles, stall and crash
@@ -317,6 +326,17 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_WINDOW_FENCE",
     "LARP_RECORD_POOL",
     "LARP_NR_DIRECT_LEGACY",
+    // Audio decoding and pad effects (`larp-hle`): read by the sound and pad
+    // threads only.
+    "LARP_AUDIO_ASYNC",
+    "LARP_AUDIO_PRIORITY",
+    "LARP_XMA_HOLD_MS",
+    "LARP_XMA_REFILL",
+    "LARP_OPUS",
+    "LARP_HAPTICS_GAIN_DB",
+    "LARP_HAPTICS_LOG",
+    "LARP_PAD_EFFECTS_LOG",
+    "LARP_SDL_PATH",
     // Input and prompts. Keep these exact so an unrelated new switch
     // still participates in the identity by default.
     "LARP_HIDE_PAD_CURSOR",
@@ -417,6 +437,8 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_FSR_PATH",
     "LARP_XESS_PATH",
     "LARP_LATEWARP_PATH",
+    // Run-time only; no shader or blob changes.
+    "LARP_KIND_LOOKUP_GUARD",
     // Exit policy has no effect on pipeline descriptions.
     "LARP_CLEAN_EXIT",
     "LARP_CLEAN_EXIT_TIMEOUT_MS",
@@ -463,6 +485,11 @@ const RUNTIME_ONLY: &[&str] = &[
     // and cache folder switches are in #2051 and #304.)
     "LARP_SL_BUFFERS",
     "LARP_FG_SPIN_US",
+    // Which of two passes AMD's generator is given; no pipeline of the title's.
+    "LARP_FG_CAR_FIX",
+    "LARP_FG_EDGE_FIX",
+    // Diagnostics: how the card's memory is shared out.
+    "LARP_PRETEND_CARD_MB",
     "LARP_COALESCE_SENDS",
     "LARP_DROP_UNBUILT_RT",
     "LARP_TURN_LIMIT",
@@ -546,7 +573,45 @@ struct Loaded {
     path: PathBuf,
     identity: [u8; IDENTITY],
     state: Mutex<State>,
+    trial: Trial,
     trimmed: Once,
+}
+
+/// Checks a sample of the manifest in every run: the first
+/// [`Trial::FIRST`] entries asked for and one in 256 of the rest, spread over
+/// the whole startup queue by their keys. Each run takes others.
+#[derive(Default)]
+struct Trial {
+    /// The first byte of the keys this run checks.
+    slice: u8,
+    asked: AtomicU64,
+    checked: AtomicU64,
+    wrong: AtomicU64,
+    /// It failed: the entries were dropped, once.
+    dropped: AtomicBool,
+}
+
+impl Trial {
+    const FIRST: u64 = 64;
+
+    fn new() -> Self {
+        let now = std::time::UNIX_EPOCH.elapsed().map_or(0, |t| t.as_nanos());
+        Self { slice: blake3::hash(&now.to_le_bytes()).as_bytes()[0], ..Self::default() }
+    }
+
+    fn takes(&self, key: &str) -> bool {
+        self.asked.fetch_add(1, Ordering::Relaxed) < Self::FIRST
+            || hex16(key).is_some_and(|key| key[0] == self.slice)
+    }
+
+    /// Counts a checked entry. Whether the manifest is of other code: at
+    /// least four wrong, and one in fifty. A single entry can differ on its
+    /// own, and is replaced on its own.
+    fn fails(&self, right: bool) -> bool {
+        let checked = self.checked.fetch_add(1, Ordering::Relaxed) + 1;
+        let wrong = self.wrong.fetch_add(u64::from(!right), Ordering::Relaxed) + u64::from(!right);
+        !right && wrong >= 4 && wrong * 50 >= checked
+    }
 }
 
 struct State {
@@ -565,7 +630,7 @@ fn state(loaded: &Loaded) -> std::sync::MutexGuard<'_, State> {
 
 /// Reads the manifest of this build, if it is on (`make::listed`, before
 /// the listed pipelines are queued; until then every pipeline is made as
-/// without one). Hashes the executable, on the calling thread.
+/// without one).
 pub(crate) fn load() {
     if MANIFEST.get().is_some() {
         return;
@@ -651,6 +716,7 @@ fn load_from(dir: &Path, identity: [u8; IDENTITY], mode: Mode) -> (Loaded, &'sta
         path,
         identity,
         state,
+        trial: Trial::new(),
         trimmed: Once::new(),
     };
     (loaded, found)
@@ -720,10 +786,33 @@ pub(crate) fn forget(key: &str) {
     }
 }
 
-/// `verify`: whether the name the pipeline with `key` was described under
-/// (`actual`) is the one the manifest has; a mismatch is counted and said.
+/// What [`warm_decision`] said, with [`Warm::Verify`] for the entries of the
+/// [`Trial`].
+pub(crate) fn tried(decision: Warm, key: &str) -> Warm {
+    if decision == Warm::Skip && active().is_some_and(|loaded| loaded.trial.takes(key)) {
+        return Warm::Verify;
+    }
+    decision
+}
+
+/// Whether the name the pipeline with `key` was described under (`actual`)
+/// is the one the manifest has; a mismatch is counted and said. Drops every
+/// entry once the [`Trial`] fails.
 pub(crate) fn verified(key: &str, expected: &str, actual: Option<&str>) -> bool {
-    if actual == Some(expected) {
+    let right = actual == Some(expected);
+    if let Some(loaded) = active()
+        && loaded.mode == Mode::On
+        && loaded.trial.fails(right)
+        // Once: workers go on to note the right names.
+        && !loaded.trial.dropped.swap(true, Ordering::Relaxed)
+    {
+        let mut state = state(loaded);
+        let entries = std::mem::take(&mut state.entries).len();
+        state.dirty = true;
+        drop(state);
+        tracing::warn!(entries, "pipeline warm manifest: its names are not this build's, made anew");
+    }
+    if right {
         return true;
     }
     let n = MISMATCHED.fetch_add(1, Ordering::Relaxed);
@@ -732,13 +821,13 @@ pub(crate) fn verified(key: &str, expected: &str, actual: Option<&str>) -> bool 
             pipeline = key,
             expected,
             actual = actual.unwrap_or("none"),
-            "pipeline warm manifest: an entry names another blob than the pipeline's (LARP_WARM_MANIFEST=verify), it is replaced"
+            "pipeline warm manifest: an entry names another blob than the pipeline's, it is replaced"
         );
     }
     false
 }
 
-/// An executable change can rebuild the manifest entirely from existing
+/// A change of the pipeline code can rebuild the manifest entirely from existing
 /// blobs. Neither new blob writes nor new title creations are required.
 pub(super) fn waiting() -> bool {
     active().is_some_and(|loaded| state(loaded).dirty)
@@ -749,7 +838,10 @@ pub(super) fn waiting() -> bool {
 /// is tried again at the next save.
 pub(crate) fn flush() -> Option<io::Result<usize>> {
     let loaded = active()?;
-    let drained = crate::cache_gc::ready();
+    // Entries passed over before a failed trial are gone from the manifest,
+    // but their blobs may be right. The next run describes and lists them;
+    // until then nothing may be collected as unlisted.
+    let drained = crate::cache_gc::ready() && !loaded.trial.dropped.load(Ordering::Relaxed);
     let result = flush_loaded(loaded);
     if drained && !matches!(result, Some(Err(_))) && !state(loaded).dirty {
         // A no-op checkpoint can be a fully warm start. GC independently
@@ -934,11 +1026,11 @@ fn to_hex(bytes: &[u8; 16]) -> String {
 struct Parts {
     /// The blobs' folder (adapter, driver and PIX mode, or vkd3d-proton's host).
     dir: Vec<u8>,
-    /// The executable's hash: the translator, the host's description of a
-    /// pipeline and every other compiled part.
-    exe: [u8; 32],
+    /// [`PIPELINE_CODE`]: the translator, the host's description of a pipeline
+    /// and the other sources a name follows from.
+    code: &'static str,
     /// The translation's settings ([`translation_settings`]); its sources
-    /// are in [`Parts::exe`].
+    /// are in [`Parts::code`].
     translation: [u8; 32],
     /// The screen effects left out (`crate::shader_cache::postfx_asked`):
     /// given by the settings file, not the environment, they change the
@@ -968,7 +1060,7 @@ impl Parts {
         };
         part(VERSION);
         part(&self.dir);
-        part(&self.exe);
+        part(self.code.as_bytes());
         part(&self.translation);
         let postfx = self.postfx;
         part(&[postfx.vignette, postfx.gradient, postfx.dof, postfx.heat_haze].map(u8::from));
@@ -988,21 +1080,14 @@ impl Parts {
     }
 }
 
-/// This run's identity, `None` (no manifest) if the executable cannot be read.
+/// This run's identity, `None` (no manifest) without a host.
 fn identity_now(dir: &Path) -> Option<[u8; IDENTITY]> {
-    let exe = match exe_hash() {
-        Ok(exe) => exe,
-        Err(e) => {
-            tracing::warn!(error = %e, "pipeline warm manifest: off, the executable cannot be read");
-            return None;
-        }
-    };
     // Key the same active shadow variant as the pipeline workers. Without a
     // selected adapter there is no reliable replacement identity to reuse.
     crate::host::host()?;
     let parts = Parts {
         dir: dir.as_os_str().as_encoded_bytes().to_vec(),
-        exe,
+        code: PIPELINE_CODE,
         translation: translation_settings(),
         // The settings file is read before the title runs (`larp_hle::settings::load`),
         // so before its first pipeline loads the manifest (`make::listed`).
@@ -1026,13 +1111,6 @@ fn translation_settings() -> [u8; 32] {
 #[cfg(test)]
 fn translation_settings_for(settings: &larp_shader::emit::EffectiveSettings) -> [u8; 32] {
     larp_shader::emit::settings_hash(settings)
-}
-
-fn exe_hash() -> io::Result<[u8; 32]> {
-    let file = File::open(std::env::current_exe()?)?;
-    let mut hash = blake3::Hasher::new();
-    hash.update_reader(file)?;
-    Ok(*hash.finalize().as_bytes())
 }
 
 /// The loaded module `name`: its path and the bytes of its file, or that it
@@ -1252,7 +1330,7 @@ mod tests {
     fn parts() -> Parts {
         Parts {
             dir: b"F:/cache/pipelines/blobs".to_vec(),
-            exe: [1; 32],
+            code: "a",
             translation: [2; 32],
             postfx: Strips::default(),
             diagnostics: false,
@@ -1278,11 +1356,53 @@ mod tests {
     }
 
     #[test]
+    fn the_pipeline_code_is_a_digest_and_not_the_version() {
+        assert_eq!(PIPELINE_CODE.len(), 64);
+        assert!(PIPELINE_CODE.bytes().all(|b| b.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn a_trial_takes_the_first_entries_and_a_spread_of_the_rest() {
+        let trial = Trial::default();
+        let key = |n: u32| blake3::hash(&n.to_le_bytes()).to_hex()[..32].to_owned();
+        assert!((0..Trial::FIRST as u32).all(|n| trial.takes(&key(n))));
+        // About one in 256 of a full list.
+        let later = (1000..96_000).filter(|&n| trial.takes(&key(n))).count();
+        assert!((250..500).contains(&later), "{later}");
+        // Other runs take others.
+        let next = Trial { slice: 1, ..Trial::default() };
+        (0..Trial::FIRST).for_each(|_| assert!(next.takes("")));
+        assert!(!next.takes(&"00".repeat(16)) && next.takes(&"01".repeat(16)));
+    }
+
+    #[test]
+    fn a_trial_fails_for_other_code_and_not_for_a_few_entries() {
+        let other = Trial::default();
+        let verdicts: Vec<_> = (0..4).map(|_| other.fails(false)).collect();
+        assert_eq!(verdicts, [false, false, false, true]);
+        // One in a hundred of their own: replaced one by one.
+        let same = Trial::default();
+        for n in 0..1000 {
+            assert!(!same.fails(n % 100 != 99), "{n}");
+        }
+        // A change that reaches one in ten is still found.
+        let part = Trial::default();
+        assert!((0..100).any(|n| part.fails(n % 10 != 9)));
+    }
+
+    #[test]
+    fn only_entries_that_would_be_passed_over_are_tried() {
+        for decision in [Warm::Normal, Warm::Verify] {
+            assert_eq!(tried(decision, "00"), decision);
+        }
+    }
+
+    #[test]
     fn every_part_changes_the_identity() {
         type Flip = fn(&mut Parts);
         let flips: [(&str, Flip); 17] = [
             ("dir", |p| p.dir.push(b'2')),
-            ("exe", |p| p.exe[31] ^= 1),
+            ("pipeline code", |p| p.code = "b"),
             ("translation settings", |p| p.translation[0] ^= 1),
             ("depth of field left out", |p| p.postfx.dof = true),
             ("vignette left out", |p| p.postfx.vignette = true),
@@ -1375,7 +1495,7 @@ mod tests {
         for key in [
             "LARP_LOADED_DETILE", "LARP_SDL", "LARP_HDR_PAPER_WHITE", "LARP_HDR_MAX_NITS", "LARP_HDR_REFRESH",
             "LARP_NO_TEARING", "LARP_NO_LETTERBOX", "LARP_PERF_OVERLAY", "LARP_PANEL_SCALE", "LARP_PANEL_KEY", "LARP_COLOR_FILTER", "LARP_OVERLAY_THEME", "LARP_DLSS_PRESET", "LARP_RR_PRESET",
-            "LARP_FG_SPIN_US", "LARP_XESS_FG", "Larp_Input_Script", "LARP_PROMPTS", "LARP_MNK_BINDINGS", "LARP_DS_TRIGGERS",
+            "LARP_FG_SPIN_US", "LARP_FG_CAR_FIX", "LARP_FG_EDGE_FIX", "LARP_XESS_FG", "Larp_Input_Script", "LARP_PROMPTS", "LARP_MNK_BINDINGS", "LARP_DS_TRIGGERS",
             "LARP_DS_TRIGGER_STRENGTH", "LARP_DS_TRIGGER_RUMBLE", "LARP_DS_HAPTICS", "LARP_DS_LIGHTBAR",
             "LARP_DS_TOUCHPAD", "LARP_DS_SDL", "LARP_OWNED", "LARP_DSTORAGE_CACHE_GB", "LARP_DSTORAGE_PRIORITY",
             "LARP_DSTORAGE_WORKERS", "LARP_DSTORAGE_BARRIER_PRIO", "LARP_DSTORAGE_LAND_PROTECT",
@@ -1427,7 +1547,10 @@ mod tests {
             "LARP_CARRY_STREAM_ISOLATE",
             "LARP_DEPTH_READ_STICKY",
             "LARP_STAGED_MEMO", "LARP_TRANSIENT_TABLE_CACHE", "LARP_BUNDLE_RECORD_CACHE", "LARP_DSP_SIMD", "LARP_COALESCE_MIXED_BARRIERS",
+            "LARP_KIND_LOOKUP_GUARD",
             "LARP_TEXEVENT_THREADS", "LARP_XMA_SIMD",
+            "LARP_AUDIO_ASYNC", "LARP_AUDIO_PRIORITY", "LARP_XMA_HOLD_MS", "LARP_XMA_REFILL", "LARP_OPUS",
+            "LARP_HAPTICS_GAIN_DB", "LARP_HAPTICS_LOG", "LARP_PAD_EFFECTS_LOG", "LARP_SDL_PATH",
             "LARP_SUBRENDER_LPT", "LARP_SUBRENDER_FAST_POP", "LARP_SUBRENDER_A2_FIRST",
             "LARP_SUBRENDER_BOOST_PRIORITY", "LARP_SUBRENDER_SKIP_YIELD", "LARP_SUBRENDER_DEFER_WAKE",
             "LARP_LPT_HOIST_DEP", "LARP_LPT_DYNAMIC_POP",
@@ -1443,6 +1566,7 @@ mod tests {
             assert_eq!(entries.get(&name(1)), Some(&name(2)));
         }
         for key in [
+            "LARP_AUDIO_UNKNOWN", "LARP_XMA_UNKNOWN", "LARP_HAPTICS_UNKNOWN",
             "LARP_INPUT_SCRIPT_2", "LARP_DS_UNKNOWN", "LARP_MIP_BIAS", "LARP_SHADER_REPLACE", "LARP_DLSS_INT8",
             "LARP_MODS_DIR", "LARP_MODS_DIR_ONLY", "LARP_NO_MODS", "LARP_MNK",
             "LARP_CAPTURE_UNKNOWN", "LARP_CAPTURE_WORLD_UNKNOWN", "LARP_CAPTUREX",

@@ -205,7 +205,7 @@ fn native_argv_environment_checks_and_fallback() {
                         r"Z:\run\media\test\fsr",
                         "40",
                         "0.6666666666666666",
-                        "off",
+                        "",
                         "custom",
                         "7"
                     ]
@@ -282,9 +282,10 @@ fn host_signal_and_exit_do_not_claim_guest_crashes() {
             compatibility_mode: false,
             diagnostics: Diagnostics::default(),
         };
-        let (message, startup, crash) =
+        let (message, hardware, startup, crash) =
             diagnose_exit(Kind::Play, &report, t.path(), t.path(), None);
         assert!(message.contains(label));
+        assert!(hardware.is_none());
         assert!(startup.is_none());
         assert!(crash.is_none());
     }

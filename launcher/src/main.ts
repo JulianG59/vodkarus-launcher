@@ -21,6 +21,9 @@ import {
 import { appendLogs, refreshLogs, setAutoScroll, showProcessResult } from './pages/logs'
 import { cancelRemapCapture, resetRemapAction, startRemapCapture } from './pages/remap'
 import { changeMods, refreshMods, setMod } from './pages/mods'
+import { setQuitGame } from './pages/quit-game'
+import { setFixedPages, setPlayPage } from './long-page'
+import { setKeepNews, startNews } from './whats-new'
 import {
   ingestLogMetrics,
   resetLiveMetrics,
@@ -70,14 +73,13 @@ import {
   checkForUpdates,
   drawPaletteDrawer,
   drawUpdateUi,
-  getTopbarSubtitle,
   launchProcess,
   mountShell,
   playBrandIntro,
   redrawFilteredSettings,
   renderPane,
   runAction,
-  selectTab, navigate, selectSub,
+  selectTab, navigate, selectSub, fadePage, openPage,
   setPaletteOpen,
   startBootSplash,
   syncWindowMaxState,
@@ -99,6 +101,7 @@ import {
   type ProcessKind,
   type RuntimeProgress,
   type SettingsTab,
+  type Tab,
   type UpdateProgress,
 } from './types'
 import { navigationIndex } from './ui'
@@ -109,7 +112,7 @@ import './theme.css'
 import './style.css'
 import './shell.css'
 import './redesign.css'
-import './brand-dawn.css'
+import './splash.css'
 import './icarus.css'
 import { showRow, stepRow } from './pages/settings/selector'
 
@@ -163,7 +166,9 @@ function wireEvents(): void {
         cancelRemapCapture()
       } else if (button.dataset.jumpSettings || button.dataset.settingsTab) {
         state.capturingRemap = null
+        const section = state.settingsTab
         selectSettingsSection((button.dataset.jumpSettings || button.dataset.settingsTab) as SettingsTab, selectTab, button.dataset.focusPath)
+        if (state.settingsTab !== section) fadePage()
         if (button.hasAttribute('data-show-overrides')) {
           const pins = document.querySelector<HTMLDetailsElement>('.runner-pins')
           if (pins) {
@@ -175,14 +180,15 @@ function wireEvents(): void {
       } else if (button.dataset.tab) {
         state.capturingBind = null
         state.capturingRemap = null
-        selectTab(button.dataset.tab, button.getAttribute('role') !== 'tab')
+        if (button.getAttribute('role') === 'tab') openPage(button.dataset.tab as Tab)
+        else selectTab(button.dataset.tab, true)
       } else if (button.dataset.onboard) {
         await runFirstRunAction(button, pickPath, launchProcess)
       } else if (button.dataset.shortcut) {
         await editShortcut(button.dataset.shortcut, flushPendingWrites)
       } else if (button.dataset.action) {
         await runAction(button.dataset.action, button)
-        if (button.dataset.action.startsWith('setup-') && state.firstRunPending && state.tab === 'Play') renderPane()
+        if (button.dataset.action.startsWith('setup-') && state.firstRunPending) renderPane('Play')
       } else if (button.dataset.core) {
         await resolveCoreMismatch(button.dataset.core)
       } else if (button.dataset.pick) {
@@ -289,10 +295,24 @@ function wireEvents(): void {
       setAutoScroll(target.checked)
     } else if (target.dataset.launcher === 'rememberWindowState' && target instanceof HTMLInputElement) {
       void setWindowPreference(target).then(() => {
-        if (state.tab !== 'Settings') return
         if (state.changedOnly) drawSettingsTabContent()
         else syncSettingsCounts()
       })
+    } else if (target.dataset.launcher === 'longPage' && target instanceof HTMLInputElement) {
+      setFixedPages(!target.checked)
+      if (state.changedOnly) drawSettingsTabContent()
+      else syncSettingsCounts()
+    } else if (target.dataset.launcher === 'playPage' && target instanceof HTMLInputElement) {
+      setPlayPage(target.checked)
+      renderPane('Play')
+      if (state.changedOnly) drawSettingsTabContent()
+      else syncSettingsCounts()
+    } else if (target.dataset.launcher === 'clearNews' && target instanceof HTMLInputElement) {
+      setKeepNews(!target.checked)
+      if (state.changedOnly) drawSettingsTabContent()
+      else syncSettingsCounts()
+    } else if (target.dataset.launcher === 'quitGame' && target instanceof HTMLInputElement) {
+      void setQuitGame(target.checked)
     } else if (target.dataset.kbRange && state.changedOnly) {
       drawSettingsTabContent()
     } else if (target.dataset.launcherLanguage) {
@@ -437,11 +457,7 @@ function wireEvents(): void {
         return
       }
       if (navigate(event)) return
-      const search = state.search
-      if (handleSettingsShortcut(event)) {
-        if (search && !state.search) el('settings-scroll')?.scrollTo(0, 0)
-        return
-      }
+      if (handleSettingsShortcut(event)) return
       if ((event.ctrlKey || event.metaKey) && ['k', 'f'].includes(event.key.toLowerCase())) {
         event.preventDefault()
         if (state.tab !== 'Settings') selectTab('Settings')
@@ -516,13 +532,13 @@ function wireEvents(): void {
   )
 
   window.addEventListener('focus', () => {
-    if (state.tab === 'Mods') void refreshMods()
+    void refreshMods()
     void refreshSettings()
     void refreshDisplays()
   })
 
   window.setInterval(() => {
-    if (!document.hidden && (state.tab === 'Settings' || state.tab === 'Play')) {
+    if (!document.hidden) {
       void refreshSettings()
     }
   }, 2500)
@@ -536,9 +552,9 @@ function wireEvents(): void {
 
 async function refreshSetup(): Promise<void> {
   const redraw = () => {
-    if (!state.firstRunPending || state.tab !== 'Play') return
+    if (!state.firstRunPending) return
     if (state.saveSourcesNotice && state.saveSourcesNotice === state.notice) setNotice()
-    renderPane()
+    renderPane('Play')
   }
   const checks = refreshPcChecks().then(() => {
     updateSystemBadge()
@@ -549,7 +565,7 @@ async function refreshSetup(): Promise<void> {
         : { label: 'Open System', action: 'notice-open-setup', primary: true }])
     }
     if (state.firstRunPending) redraw()
-    else if (state.tab === 'Play') updateFactsBar()
+    else updateFactsBar()
   })
   await Promise.all([checks, refreshSaveSources().then(redraw)])
 }
@@ -557,14 +573,14 @@ async function refreshSetup(): Promise<void> {
 function handleProcessStatus(payload: DiagnosticStatus): void {
   const wasActive = !!state.process?.active
   state.process = payload
-  if (state.tab === 'Mods' && wasActive !== state.process.active) renderPane()
+  if (wasActive !== state.process.active) renderPane('Mods')
   if (state.process.active && !wasActive) {
     resetLiveMetrics(state.process.kind)
     if (state.process.kind === 'shaders') beginPreparation()
   }
   const autoPlay = wasActive && !state.process.active && state.process.kind === 'shaders' && finishPreparation()
   // After finishPreparation, so the page sees whether shaders are now ready.
-  if (state.tab === 'Benchmark' && wasActive !== state.process.active) renderPane()
+  if (wasActive !== state.process.active) renderPane('Benchmark')
   if (!state.process.active) {
     state.stopping = false
     // Run an automatic runtime install that waited for the game to exit.
@@ -578,7 +594,7 @@ function handleProcessStatus(payload: DiagnosticStatus): void {
       !state.process.failed && !state.process.cancelled && state.shaderStats.newlyTranslated != null
     if (!hasSummary) showProcessResult(state.process)
     if (state.process.kind === 'play') {
-      if (state.tab === 'Saves') void refreshSaveSources()
+      void refreshSaveSources()
       void refreshSettings()
       void refreshBindings()
     }
@@ -589,7 +605,7 @@ function handleProcessStatus(payload: DiagnosticStatus): void {
 }
 
 async function main(): Promise<void> {
-  // Start Dawn splash as soon as the window paints while bootstrap runs underneath.
+  // Start the splash as soon as the window paints while bootstrap runs underneath.
   startBootSplash()
   // Quick play can already be running or finishing as the UI opens.
   const deliverStartupStatus = await listenForProcessStatus(handleProcessStatus)
@@ -598,6 +614,7 @@ async function main(): Promise<void> {
   state.config.rememberWindowState ??= true
   state.firstRunPending = state.boot.firstRun
   if (state.firstRunPending) state.tab = 'Play'
+  startNews(state.boot.appVersion, state.firstRunPending)
   await setLanguage(state.config.language, state.boot.systemLanguage).catch(() => setLanguage('en', null))
   if (state.boot.platform?.importPath) {
     applyThemeToDocument(state.config.theme)
@@ -617,7 +634,7 @@ async function main(): Promise<void> {
       if (state.runtimeProgress?.id !== payload.id) return
       state.runtimeProgress = payload
       updateTopbarLiveChip()
-      if (state.tab === 'System' || state.tab === 'Settings') drawRuntimeProgress()
+      drawRuntimeProgress()
     }),
     listen<UpdateProgress>('update-progress', ({ payload }) => {
       state.updateProgress = payload
@@ -653,6 +670,7 @@ async function main(): Promise<void> {
     void checkForUpdates(false)
   }, 1200)
 
+  void refreshMods()
   // Keep the Play checklist visible while recommendations load in the background.
   void refreshSetup()
 
@@ -668,15 +686,8 @@ async function detectHardware(): Promise<void> {
     await refreshDisplays()
   } finally {
     state.hardwarePending = false
-    if (state.tab === 'Play') {
-      updateFactsBar()
-      updateQuickGraphics()
-    } else if (state.tab === 'Settings') {
-      drawSettingsTabContent()
-    } else if (state.tab === 'System') renderPane()
-    updateChrome()
-    const meta = el('topbar-meta')
-    if (meta && state.tab === 'Play') meta.textContent = getTopbarSubtitle()
+    updateQuickGraphics()
+    renderPane('System')
   }
 }
 

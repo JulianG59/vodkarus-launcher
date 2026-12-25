@@ -254,7 +254,15 @@ impl Runner {
             attempt,
         };
         let base = base.to_owned();
-        let user_details = std::env::var_os(gpu_details::SWITCH);
+        let custom_env = config::custom_env(&config.launch.custom_env).unwrap_or_default();
+        if !custom_env.is_empty() {
+            let list: Vec<_> = custom_env.iter().map(|(name, value)| format!("{name}={value}")).collect();
+            output.note(format!("Environment variables from Settings → Advanced: {}", list.join("; ")));
+        }
+        let user_details = std::env::var_os(gpu_details::SWITCH).or_else(|| {
+            let (_, value) = custom_env.iter().find(|(name, _)| name == gpu_details::SWITCH)?;
+            Some(value.into())
+        });
         if gpu_details::apply(&mut first, kind, &config.launch, &base, user_details.as_deref()) {
             output.note("Light GPU crash details are on for this run (LARP_D3D12_DRED=hw) because an earlier one ended in a graphics failure. You can turn this off in Settings → Advanced.");
             output
@@ -278,6 +286,9 @@ impl Runner {
                 kind.label(),
                 config.paths.larp_exe.display()
             ));
+            if let Some(note) = crate::window_state::recovery_profile_note() {
+                output.note(note);
+            }
             if quick_play
                 && let Some(warning) = crate::quick_play::pairing_warning(&config.paths.larp_exe)
             {
@@ -364,7 +375,7 @@ impl Runner {
                         if kind == Kind::Profile && report.exit.code() == Some(2) {
                             "NVIDIA shader profile requires administrator rights".into()
                         } else {
-                            let (message, startup_error, mut crash) =
+                            let (message, hardware_hint, startup_error, mut crash) =
                                 diagnose_exit(kind, &report, &root, &config.paths.data_dir, vendor);
                             if let Some(crash) = &mut crash
                                 && gpu_details::after_run(
@@ -378,8 +389,10 @@ impl Runner {
                             }
                             output.status.startup_error = startup_error;
                             output.status.crash = crash;
-                            if let Some(hint) =
-                                report.diagnostics.archive_hint(kind, report.exit.code())
+                            if let Some(hint) = report
+                                .diagnostics
+                                .archive_hint(kind, report.exit.code())
+                                .or(hardware_hint)
                             {
                                 output.note(message);
                                 hint.to_owned()

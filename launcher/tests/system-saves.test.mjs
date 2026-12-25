@@ -30,6 +30,7 @@ function fixture() {
     confirmChange: (heading, body, action) => ({ heading, body, action }),
     confirmAction: (heading, body, action) => ({ heading, body, action }),
   }
+  s.renderPane = () => {}
   runInNewContext(script, s)
   return s
 }

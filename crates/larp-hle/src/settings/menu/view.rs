@@ -35,7 +35,11 @@ pub(super) fn refresh(s: &mut State, now: Instant, mut dirty: bool) {
 fn visible(s: &State, item: Item) -> bool {
     let Item::Option(key) = item else { return true };
     option(s, key).is_some() && catalog::usable(key) && catalog::relevant(key, &|k| {
-        option(s, k).and_then(|opt| effective(s, opt)).unwrap_or_default()
+        // A choice that waits for Enter changes no other row yet.
+        option(s, k).and_then(|opt| {
+            let waits = matches!(s.menu.unconfirmed(), Some(Item::Option(key)) if key == k);
+            if waits { change::used(s, opt) } else { effective(s, opt) }
+        }).unwrap_or_default()
     })
 }
 
@@ -82,7 +86,7 @@ pub(super) fn build(s: &mut State) -> SettingsView {
         scroll: s.menu.positions[page].scroll,
         info: item.map(|i| info(s, i)).unwrap_or_default(),
         status: s.menu.status.clone().or_else(|| item.and_then(|i| status(s, i))),
-        hints: hints(s.menu.rebind.is_some(), s.menu.pad_rebind.is_some()),
+        hints: hints(s.menu.rebind.is_some(), s.menu.pad_rebind.is_some(), s.menu.unconfirmed().is_some()),
         hover: s.menu.hover,
         rows,
     };
@@ -94,8 +98,8 @@ pub(super) fn build(s: &mut State) -> SettingsView {
     view
 }
 
-/// `pad` while an action row listens for a controller button.
-fn hints(listening: bool, pad: bool) -> Vec<KeyHint> {
+/// `pad` while an action row listens for a controller button, `confirm` while a choice waits for Enter.
+fn hints(listening: bool, pad: bool, confirm: bool) -> Vec<KeyHint> {
     let hint = |keys: &[&str], action: &str| KeyHint {
         keys: keys.iter().map(|k| (*k).into()).collect(),
         action: action.into(),
@@ -106,6 +110,11 @@ fn hints(listening: bool, pad: bool) -> Vec<KeyHint> {
     }
     if listening {
         return vec![hint(&["Esc"], "Cancel"), hint(&["Delete"], "Clear"), hint(&[&menu], "Hide")];
+    }
+    if confirm {
+        return vec![
+            hint(&["Enter"], "Apply"), hint(&["←", "→"], "Change"), hint(&["↑", "↓"], "Cancel"), hint(&[&menu], "Hide"),
+        ];
     }
     vec![
         hint(&["↑", "↓"], "Move"), hint(&["←", "→"], "Change"),
@@ -169,7 +178,9 @@ fn setting(s: &State, item: Item) -> Setting {
                 }
             };
             let saved = change::chosen(s, opt);
-            let tag = if let Some(text) = framegen::report(s, key).tag {
+            let tag = if s.menu.unconfirmed() == Some(item) {
+                Some(Tag { text: "Not applied".into(), warn: true })
+            } else if let Some(text) = framegen::report(s, key).tag {
                 Some(Tag { text, warn: true })
             } else if opt.env.is_some() && !def.at_launch() {
                 Some("Environment".into())
@@ -304,6 +315,14 @@ pub(super) fn status(s: &State, item: Item) -> Option<Status> {
         Item::Pad(_) => return None,
         Item::Option(key) => {
             let opt = option(s, key)?;
+            if s.menu.unconfirmed() == Some(item) {
+                let confirm = if s.menu.pad_look_ps { "Cross" } else { "A" };
+                let to = value(opt, effective(s, opt));
+                return Some(Status {
+                    text: format!("Press Enter or {confirm}, or click this row, to switch to {to}."),
+                    problem: false,
+                });
+            }
             // Whatever the next start will do: this run needs one.
             if opt.def.target == OptionTarget::RawReflections && larp_gpu::rrraw::overdue() {
                 return Some(Status { text: larp_gpu::rrraw::status(), problem: true });

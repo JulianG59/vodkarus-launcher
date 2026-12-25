@@ -2,9 +2,9 @@
 
 **[Download](https://github.com/JulianG59/vodkarus-launcher/releases/latest)** · **[Discord](https://discord.gg/yaPw3DfcqQ)**
 
-Vodkarus is an unofficial, modified fork of **[VODKA](https://github.com/skuza-oss/vodka)** by **skuza**, licensed under the GPL-3.0 like the original. It is not made or supported by the VODKA project, so please report Vodkarus problems on the Vodkarus Discord and not to VODKA.
+Vodkarus is an unofficial, modified fork of **[VODKA](https://github.com/skuza-oss/vodka)** by **skuza**, licensed under the GPL-3.0 like the original. It is not made or supported by the VODKA or Vodka Continued projects, so please report Vodkarus problems on the Vodkarus Discord and not to them.
 
-Version 1.2.0 (December 2026) is based on VODKA 0.9.2 and changes the following:
+Version 1.3.0 (December 2026) is based on **[Vodka Continued](https://git.gtahub.st/ClemEsBot1/vodka-continued) 1.1.0 Beta 1** by ClemEsBot1 and contributors, which continues VODKA 0.9.2. Vodkarus changes the following:
 
 - Icarus look for the launcher and overlay, English by default with a language selector
 - Built-in single-player trainer with mouse, keyboard and controller support

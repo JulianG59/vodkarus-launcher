@@ -626,6 +626,7 @@ pub(crate) const CONTROLS: &[ControlMeta] = &[
     ControlMeta { key: "DpadLeft", aliases: &[], label: "D-Pad Left", about: "D-Pad Left / Vehicle Menu.", default_text: "Left" },
     ControlMeta { key: "DpadRight", aliases: &[], label: "D-Pad Right / Interact", about: "D-Pad Right / Context Interact / Partner Menu.", default_text: "E, Right" },
     ControlMeta { key: "Horn", aliases: &[], label: "Horn", about: "Sound the horn while driving. Ctrl and Shift are reserved for leaning by default.", default_text: "N" },
+    ControlMeta { key: "Nitro", aliases: &[], label: "Nitro (hold LS)", about: "Holds the left stick button, as the horn key does, for nitro in cars that have it. The key does nothing else while you drive.", default_text: "none" },
     ControlMeta { key: "Handbrake", aliases: &[], label: "Driving Handbrake (A)", about: "Land-vehicle handbrake when KeyboardDriving=1 (boats keep Space=X to jump).", default_text: "Space" },
     ControlMeta { key: "AircraftYawLeft", aliases: &["aircraft_yaw_left", "YawLeft"], label: "Aircraft Yaw Left (X)", about: "Yaw left in aircraft when KeyboardDriving=1 (Space fires RB when Q is yaw).", default_text: "Q" },
     ControlMeta { key: "AircraftYawRight", aliases: &["aircraft_yaw_right", "YawRight"], label: "Aircraft Yaw Right (B)", about: "Yaw right in aircraft when KeyboardDriving=1 (default E; Delete disables).", default_text: "E" },
@@ -677,6 +678,7 @@ QuickThrow = G
 SwitchShoulder = X
 Dive = Ctrl
 VehicleAim = Mouse2
+Nitro = none
 Horn = N
 Handbrake = Space
 AircraftYawLeft = Q
@@ -719,9 +721,11 @@ pub(crate) fn aim_settings() -> Option<AimSettings> {
     load_bindings().map(|b| b.aim)
 }
 
-/// Vehicle driving and camera auto-center settings; `None` while mouse and keyboard is off.
+/// Vehicle driving and camera auto-center settings. With mouse and keyboard
+/// off, only what [`controller_vehicle`] keeps.
 pub(crate) fn vehicle_settings() -> Option<VehicleSettings> {
     load_bindings().map(|b| b.vehicle)
+        .or_else(|| controller_bindings().and_then(controller_vehicle))
 }
 
 /// Surgical native-action bridge settings; `None` while mouse and keyboard is off.
@@ -791,6 +795,8 @@ struct Bindings {
     land_literals: Vec<u8>,
     boat_literals: Vec<u8>,
     horn: u8,
+    /// The horn's button on a second key, to be held for nitro.
+    nitro: u8,
     /// Aircraft yaw left / right keys (`Seat::AircraftPilot` -> `X` / `B`; default Q / E).
     aircraft_yaw_left: u8,
     aircraft_yaw_right: u8,
@@ -1275,26 +1281,41 @@ fn parse_at_startup(file: &str) -> Result<Bindings, String> {
         Ok(b) => return Ok(b),
         Err(error) => error,
     };
-    let mut kept = String::new();
     for (i, line) in file.trim_start_matches('\u{FEFF}').lines().enumerate() {
-        if decode_bindings(line).is_ok() {
-            kept.push_str(line);
-        } else {
-            let (out, input) = line.split('#').next().and_then(|l| l.split_once('=')).unwrap_or((line, ""));
+        if decode_bindings(line).is_err() {
+            let out = line.split(['#', '=']).next().unwrap_or("");
             if out.trim().eq_ignore_ascii_case("Enabled") {
                 return Err(error);
             }
-            let keys: Vec<_> = input.split(',').filter(|k| key(k).is_some()).collect();
-            let readable = format!("{out}={}", keys.join(","));
-            // Only actions take key lists. Never shorten another setting's value.
-            if !keys.is_empty() && matches!(decode_bindings(&readable), Ok((_, true, _))) {
-                kept.push_str(&readable);
-            }
             tracing::warn!(line = i + 1, text = line.trim(), "bindings.ini: ignoring what does not read on this line");
         }
-        kept.push('\n');
     }
-    parse(&kept)
+    parse(&readable_lines(file))
+}
+
+/// `file` with each unreadable line turned into a comment, followed by the
+/// keys of its list that do read.
+fn readable_lines(file: &str) -> String {
+    let eol = if file.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut kept = String::new();
+    for line in file.trim_start_matches('\u{FEFF}').lines() {
+        if decode_bindings(line).is_ok() {
+            kept.push_str(line);
+        } else {
+            kept.push_str("# ");
+            kept.push_str(line);
+            let (out, input) = line.split('#').next().and_then(|l| l.split_once('=')).unwrap_or((line, ""));
+            let keys: Vec<_> = input.split(',').map(str::trim).filter(|k| key(k).is_some()).collect();
+            let readable = format!("{} = {}", out.trim(), keys.join(", "));
+            // Only actions take key lists. Never shorten another setting's value.
+            if !keys.is_empty() && matches!(decode_bindings(&readable), Ok((_, true, _))) {
+                kept.push_str(eol);
+                kept.push_str(&readable);
+            }
+        }
+        kept.push_str(eol);
+    }
+    kept
 }
 
 impl Bindings {
@@ -1364,6 +1385,7 @@ fn decode_bindings(file: &str) -> Result<(Bindings, bool, bool), String> {
         land_literals: Vec::new(),
         boat_literals: Vec::new(),
         horn: b'N',
+        nitro: 0,
         aircraft_yaw_left: STOCK_AIRCRAFT_YAW[0],
         aircraft_yaw_right: STOCK_AIRCRAFT_YAW[1],
         aircraft_gear: STOCK_AIRCRAFT_GEAR,
@@ -1520,6 +1542,10 @@ fn decode_bindings(file: &str) -> Result<(Bindings, bool, bool), String> {
             b.native_actions.vehicle_aim = single()?;
             continue;
         }
+        if out.eq_ignore_ascii_case("Nitro") {
+            b.nitro = single()?;
+            continue;
+        }
         if out.eq_ignore_ascii_case("Focus") {
             has_actions = true;
             if !focus_explicit {
@@ -1612,7 +1638,7 @@ fn decode_bindings(file: &str) -> Result<(Bindings, bool, bool), String> {
             || [
                 b.handbrake, b.aircraft_yaw_left, b.aircraft_yaw_right, b.aircraft_gear, b.right_stick_mouse,
                 b.native_actions.headlights, b.native_actions.quick_throw, b.native_actions.switch_shoulder,
-                b.native_actions.dive, b.native_actions.vehicle_aim, b.walk,
+                b.native_actions.dive, b.native_actions.vehicle_aim, b.nitro, b.walk,
             ].contains(&key)
     };
     // Older files do not declare Horn. Never take N from another action
@@ -1724,6 +1750,31 @@ fn controller_prompts(b: &Bindings) -> PromptMode {
         PromptMode::Keys => PromptMode::Auto,
         other => other,
     }
+}
+
+/// Only `off` needs the camera hook on a controller (#1751): `on` is the
+/// title's own way, and `auto` waits for mouse motion that never comes.
+fn controller_vehicle(b: &Bindings) -> Option<VehicleSettings> {
+    (b.vehicle.auto_center == AutoCenterMode::Off)
+        .then_some(VehicleSettings { keyboard_driving: false, auto_center: AutoCenterMode::Off, ..b.vehicle })
+}
+
+/// The saved file for controller-only play, which still uses the settings in
+/// it that are not about the keyboard. Never creates one.
+fn controller_bindings() -> Option<&'static Bindings> {
+    static SAVED: OnceLock<Option<Bindings>> = OnceLock::new();
+    SAVED.get_or_init(|| {
+        let (path, exists) = configured_path();
+        if !exists {
+            return None;
+        }
+        saved_bindings(&path)
+    }).as_ref()
+}
+
+/// Reads as [`store`] does, so a line it leaves out does not cost the rest here.
+fn saved_bindings(path: &Path) -> Option<Bindings> {
+    parse_at_startup(&std::fs::read_to_string(path).ok()?).ok()
 }
 
 static STORE: OnceLock<Option<LiveStore>> = OnceLock::new();
@@ -1939,9 +1990,19 @@ fn save_edit(edit: impl FnOnce(&str) -> Result<String, String>) -> Result<PathBu
     let mut raw = live.raw_text.lock().unwrap_or_else(|e| e.into_inner());
     let previous = crate::settings::read_ini(&live.path).map_err(|e| e.to_string())?;
     let disk = previous.as_deref().unwrap_or(&raw);
+    let unchanged = disk == *raw;
+    // Startup ran without the unreadable lines of this file. Save it the way
+    // it was read, or one such line would refuse every edit made in game.
+    let readable;
+    let disk = if unchanged && decode_bindings(disk).is_err() {
+        readable = readable_lines(disk);
+        &readable
+    } else {
+        disk
+    };
     // Only expand the unchanged settings-only file that was loaded at boot.
     // An external editor may currently be writing a different, incomplete map.
-    let text = if disk == *raw && matches!(decode_bindings(disk), Ok((_, false, _))) {
+    let text = if unchanged && matches!(decode_bindings(disk), Ok((_, false, _))) {
         edit(&with_default_keys(disk))?
     } else {
         edit(disk)?
@@ -1984,17 +2045,7 @@ pub fn prompt_mode() -> PromptMode {
     if let Some(b) = load_bindings() {
         return b.prompts;
     }
-    // Controller-only play still uses the saved icon preference. Never create a binding file here.
-    static PAD_PROMPTS: OnceLock<PromptMode> = OnceLock::new();
-    *PAD_PROMPTS.get_or_init(|| {
-        let (path, exists) = configured_path();
-        if !exists {
-            return PromptMode::Auto;
-        }
-        std::fs::read_to_string(path).ok()
-            .and_then(|text| parse(&text).ok())
-            .map_or(PromptMode::Auto, |b| controller_prompts(&b))
-    })
+    controller_bindings().map_or(PromptMode::Auto, controller_prompts)
 }
 
 /// The icon style and the auto-center mode this run started with.
@@ -2066,7 +2117,7 @@ fn driving_fire_keys(b: &Bindings, handbrake: u8) -> impl Iterator<Item = u8> + 
 }
 
 fn reserved_land_key(b: &Bindings, vk: u8) -> bool {
-    vk == b.handbrake || vk == b.horn || lean_key(vk)
+    vk == b.handbrake || vk == b.horn || vk == b.nitro || lean_key(vk)
 }
 
 fn literal_keys(b: &Bindings, bit: u32) -> impl Iterator<Item = u8> + '_ {
@@ -2079,7 +2130,9 @@ fn literal_keys(b: &Bindings, bit: u32) -> impl Iterator<Item = u8> + '_ {
 fn driving_keys_of(b: &Bindings) -> Vec<(larp_core::pad::PadControl, Vec<u8>)> {
     use larp_core::pad::PadControl as C;
     let key = |vk| if vk == 0 { Vec::new() } else { vec![vk] };
-    let mut horn = key(b.horn);
+    // One cap stands for both uses of the button, and the nitro key does both.
+    let mut horn = key(b.nitro);
+    horn.extend(key(b.horn));
     if horn.is_empty() {
         horn.extend(b.buttons.iter().filter_map(|&(vk, button)| {
             (button == LEFT_STICK && !lean_key(vk)).then_some(vk)
@@ -2224,7 +2277,7 @@ pub(crate) fn set_keyboard_driving(on: bool) -> Result<PathBuf, String> {
 }
 
 pub(crate) fn vehicle_auto_center_mode() -> AutoCenterMode {
-    load_bindings().map_or_else(AutoCenterMode::default, |b| b.vehicle.auto_center)
+    vehicle_settings().map_or_else(AutoCenterMode::default, |v| v.auto_center)
 }
 
 pub(crate) fn set_vehicle_auto_center_mode(mode: AutoCenterMode) -> Result<PathBuf, String> {
@@ -2303,7 +2356,7 @@ pub(crate) fn uses_key(vk: u8) -> bool {
         || b.light_triggers.contains(&vk) || b.trigger_trim.iter().flatten().any(|&k| k == vk)
         || [b.walk, b.horn, b.handbrake, b.aircraft_yaw_left, b.aircraft_yaw_right,
             b.aircraft_gear, b.aircraft_fire, b.right_stick_mouse, n.headlights, n.quick_throw,
-            n.switch_shoulder, n.dive, n.vehicle_aim].contains(&vk)
+            n.switch_shoulder, n.dive, n.vehicle_aim, b.nitro].contains(&vk)
 }
 
 pub(crate) fn format_binding(control_key: &str) -> String {
@@ -2358,6 +2411,9 @@ pub(crate) fn format_binding(control_key: &str) -> String {
     }
     if control_key.eq_ignore_ascii_case("VehicleAim") {
         return fmt_one(b.native_actions.vehicle_aim);
+    }
+    if control_key.eq_ignore_ascii_case("Nitro") {
+        return fmt_one(b.nitro);
     }
     if control_key.eq_ignore_ascii_case("RightStickMouse") {
         return fmt_one(b.right_stick_mouse);
@@ -2736,6 +2792,19 @@ impl Mouse {
         sample
     }
 
+    // A positional mouse stick holds its last angle indefinitely. Even a
+    // one-count diagonal movement can then mask both physical axes in
+    // with_keys. Drop the held position and any filtered look tail together
+    // so neither comes back when the player releases the stick.
+    fn yield_to_stick(&mut self, active: bool, manual: bool) {
+        if active && !manual {
+            self.stick = [0.0; 2];
+            self.pos_stick = [0.0; 2];
+            self.velocity = [0.0; 2];
+            self.last_motion = None;
+        }
+    }
+
     fn update_look(&mut self, delta: [i32; 2], now: Instant, elapsed: Duration, sensitivity: f32) {
         if delta != [0, 0] {
             self.last_motion = Some(now);
@@ -2880,6 +2949,10 @@ fn eval_pad_at(
     // Ctrl stays reserved for leaning. Still yield to radial wheel and Quick Nav.
     let horn_active = driving_buttons && !quick_nav_held && b.horn != 0;
     let handbrake_active = driving_shortcuts && seat == Seat::Driver && b.handbrake != 0;
+    // The title has one button for both: a tap honks and a hold is nitro. It
+    // does not answer to INPUT_VEH_CAR_BOOST from the keyboard. The key does
+    // nothing else here: a lean on Shift would shorten the steering as well.
+    let nitro = if driving_buttons && !quick_nav_held { b.nitro } else { 0 };
     let piloting = flying && !quick_nav_held;
     let [yaw_left_vk, yaw_right_vk] = if piloting { flight.yaw } else { [0; 2] };
     let shoot_fallback_vk = if piloting {
@@ -2921,6 +2994,7 @@ fn eval_pad_at(
             !(driving_buttons && lean_key(vk))
                 && !(horn_active && vk == b.horn)
                 && !(handbrake_active && vk == b.handbrake)
+                && !(nitro != 0 && vk == nitro)
                 && !(yaw_left_vk != 0 && vk == yaw_left_vk)
                 && !(yaw_right_vk != 0 && vk == yaw_right_vk)
                 && !(shoot_fallback_vk != 0 && vk == shoot_fallback_vk)
@@ -2933,8 +3007,8 @@ fn eval_pad_at(
     // Only purpose-specific vehicle actions follow the active layout. An
     // additional manual LS (e.g. nitro on Num2) remains a literal pad click.
     let mut vehicle_actions = 0;
-    let driving_key = |vk| (horn_active && vk == b.horn) || (handbrake_active && vk == b.handbrake);
-    if horn_active && held(b.horn) {
+    let driving_key = |vk| (horn_active && vk == b.horn) || (handbrake_active && vk == b.handbrake) || (nitro != 0 && vk == nitro);
+    if (horn_active && held(b.horn)) || (nitro != 0 && held(nitro)) {
         vehicle_actions |= LEFT_STICK;
     }
     if handbrake_active && held(b.handbrake) {
@@ -3146,7 +3220,7 @@ impl Sample {
 
 /// The pad mouse and keyboard make now, `keys` the keyboard's held keys as
 /// the poll has them; `None` while off.
-pub(super) fn sample(keys: &[KeyState], taps: &mut Taps) -> Option<Sample> {
+pub(super) fn sample(keys: &[KeyState], taps: &mut Taps, right_stick_active: bool) -> Option<Sample> {
     let b = load_bindings()?;
     let b = b.as_ref();
     let mut m = mouse();
@@ -3339,6 +3413,7 @@ pub(super) fn sample(keys: &[KeyState], taps: &mut Taps) -> Option<Sample> {
         gameplay_controls.blocked_triggers = m.triggers.held_over;
     }
     let walk_held = b.walk != 0 && held(b.walk);
+    m.yield_to_stick(right_stick_active, rs_mouse_held);
     let mut pad = eval_pad_at(
         b,
         held,
@@ -3740,6 +3815,7 @@ fn create_menu_child(hwnd: HWND) -> HWND {
             wm::WS_VISIBLE | wm::WS_CHILD, 0, 0, rect.right, rect.bottom, hwnd,
             std::ptr::null_mut(), class.hInstance, std::ptr::null(),
         );
+        larp_gpu::disable_ime(child);
         MENU_CHILD.set(child);
         child
     }
@@ -4156,6 +4232,12 @@ pub(crate) mod tests {
         // A live edit still keeps the previous map.
         assert!(parse_bindings(file, true).is_err());
 
+        // What the next save writes: the same map, and nothing the player typed is lost.
+        let kept = readable_lines(&file.replace('\n', "\r\n"));
+        assert_eq!(kept, "NativeAim = 0\r\n# MoveUp = I, F13 # forward\r\nMoveUp = I\r\n# A = F13\r\nB = C\r\n\
+            # Sensitivity = fast, 2\r\n# noise\r\n");
+        assert_eq!(parse_bindings(&kept, true).unwrap().axes[5], [b'I']);
+
         // Nothing usable left: the default keys, as for a file without actions.
         assert_eq!(parse_at_startup("A = F13").unwrap().axes[5], [b'W']);
         // Never turn input on against a file that says, or may say, off.
@@ -4293,6 +4375,13 @@ pub(crate) mod tests {
         assert_eq!(path.parent(), Some(std::env::temp_dir().as_path()));
         let forward = || load_bindings().unwrap().axes[5].clone();
         assert_eq!(forward(), vec![b'W']);
+        // The line startup left out must not block every later save. It stays
+        // in the file as a comment, and an unreadable new edit is still refused.
+        set_aim_sensitivity(0.0013).unwrap();
+        assert_eq!(aim_sensitivity(), 0.0013);
+        assert_eq!(forward(), vec![b'W']);
+        let saved = "MoveUp = W\n# A = F13\nAimSensitivity = 0.0013\n";
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
         std::fs::write(&path, "MoveUp = bogus\n").unwrap();
         std::thread::sleep(Duration::from_millis(800));
         assert_eq!(forward(), vec![b'W']);
@@ -4513,6 +4602,29 @@ pub(crate) mod tests {
              Focus = CapsLock, Mouse4\n",
         )
         .expect("stock bindings parse")
+    }
+
+    #[test]
+    fn physical_right_stick_reclaims_both_axes_from_a_held_mouse_angle() {
+        let mut m = Mouse::default();
+        m.update_positional_stick([1, -1], 0.135);
+        let held = m.stick;
+        assert!(held.iter().all(|v| *v != 0.0));
+        let drift = PadState { left_x: 1.0, right_x: 0.02, buttons: RIGHT_STICK, ..Default::default() };
+        m.yield_to_stick(drift.right_stick_active(), false);
+        assert_eq!(m.stick, held);
+        let raw = PadState { right_x: -1.0, right_y: 0.1, ..drift };
+        m.yield_to_stick(raw.right_stick_active(), true); // explicit RightStickMouse
+        assert_eq!(m.stick, held);
+
+        m.yield_to_stick(raw.right_stick_active(), false);
+        let shaped = PadState { right_x: -0.25, right_y: 0.025, ..raw };
+        let mouse = PadState { right_x: m.stick[0], right_y: m.stick[1], ..Default::default() };
+        assert_eq!(super::super::with_keys(shaped, &mouse), shaped);
+        m.update_positional_stick([0, 0], 0.135);
+        assert_eq!(m.stick, [0.0; 2]);
+        m.update_positional_stick([1, -1], 0.135);
+        assert_eq!(m.stick, held);
     }
 
     #[test]
@@ -5264,6 +5376,25 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn only_keys_bound_to_a_direction_move_the_map() {
+        let directions = |ini: &str, vk: u8| {
+            let (b, keys) = (parse(ini).unwrap(), [ks(vk)]);
+            eval_pad(
+                &b, |k| key_held(&keys, k), &keys, Seat::None, false, false, UiMode::Map,
+                PadState::default(), 0, [0.0; 2], GameplayControls::default(),
+            ).directions()
+        };
+        // E is d-pad right.
+        let moves = [b'W', b'A', b'S', b'D', b'I', b'J', b'K', b'L', b'E', 0x25, 0x26, 0x28];
+        let all = moves.iter().fold(0, |all, &vk| all | directions(DEFAULT_BINDINGS_INI, vk));
+        assert_eq!(all.count_ones(), 12, "a bit for each direction");
+        for vk in [0x20, 0xA0, 0xA2, 0x0D, b'C', b'F', b'R', b'Q', b'V', 0x09, 0x1B] {
+            assert_eq!(directions(DEFAULT_BINDINGS_INI, vk), 0, "{vk:#x}");
+        }
+        assert_ne!(directions("DpadUp = Space", 0x20), 0);
+    }
+
+    #[test]
     fn sprint_taps_release_a_shared_key_before_layout_routing() {
         let b = parse("MoveUp = W\nSprint = Shift\nSprintMode = tap\nA = Shift, Enter\nX = Shift\n").unwrap();
         let mut sprint = Sprint::default();
@@ -5920,6 +6051,32 @@ pub(crate) mod tests {
         assert_eq!(b.aircraft_yaw_left, 5);
         assert_eq!(b.aircraft_yaw_right, 6);
         assert_eq!(b.right_stick_mouse, 0xA4);
+    }
+
+    #[test]
+    fn a_nitro_key_does_nothing_else_in_a_car_and_keeps_its_use_elsewhere() {
+        let press = |b: &Bindings, seat, vks: &[u8]| {
+            let keys: Vec<_> = vks.iter().map(|&vk| ks(vk)).collect();
+            eval_pad(
+                b, |key| key_held(&keys, key), &keys, seat, false, false,
+                UiMode::None, PadState::default(), 0, [0.0; 2], GameplayControls::default(),
+            )
+        };
+        assert_eq!(stock_bindings().nitro, 0);
+        let b = parse("Nitro = LShift\nA = Shift, Enter\nMoveLeft = A\nRB = Q\nHorn = N").unwrap();
+        assert_eq!(b.nitro, 0xA0);
+        // Left Shift: the button N holds, no lean, and full steering beside it.
+        let boost = press(&b, Seat::Driver, &[0xA0, b'A']);
+        assert_eq!((boost.buttons, boost.left_x, boost.left_y), (LEFT_STICK, -1.0, 0.0));
+        assert_eq!(press(&b, Seat::Driver, &[0xA1]).left_y, 1.0, "the other Shift still leans");
+        assert_eq!(press(&b, Seat::Driver, &[b'N']).buttons, LEFT_STICK, "the horn stays");
+        assert_eq!(press(&b, Seat::None, &[0xA0]).buttons, A, "sprint on foot");
+        assert_eq!(press(&b, Seat::BoatDriver, &[0xA0]).buttons, LEFT_STICK, "the same hint shows on boats");
+        assert!(driving_keys_of(&b).contains(&(larp_core::pad::PadControl::LeftStick, vec![0xA0, b'N'])));
+        assert!(driving_keys_of(&stock_bindings()).contains(&(larp_core::pad::PadControl::LeftStick, vec![b'N'])));
+        let b = parse("Nitro = Q\nRB = Q, Mouse5").unwrap();
+        assert_eq!(press(&b, Seat::Driver, &[b'Q']).buttons, LEFT_STICK);
+        assert_eq!(press(&b, Seat::None, &[b'Q']).buttons, RIGHT_SHOULDER);
     }
 
     #[test]
@@ -6838,6 +6995,36 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn controller_only_play_keeps_auto_center_off() {
+        for (mode, kept) in [("off", true), ("auto", false), ("on", false)] {
+            let b = parse(&format!("Enabled = 0\nVehicleAutoCenter = {mode}")).unwrap();
+            assert!(!b.enabled);
+            let vehicle = controller_vehicle(&b);
+            assert_eq!(vehicle.is_some(), kept, "{mode}");
+            assert!(vehicle.is_none_or(|v| !v.keyboard_driving && v.auto_center == AutoCenterMode::Off));
+        }
+    }
+
+    #[test]
+    fn an_unreadable_line_does_not_cost_controller_only_play_its_settings() {
+        let path = std::env::temp_dir().join(format!("larp-pad-bindings-{}.ini", std::process::id()));
+        let read = |text: &str| {
+            std::fs::write(&path, text).unwrap();
+            saved_bindings(&path)
+        };
+        let noisy = read("Enabled = 0\nVehicleAutoCenter = off\nnoise\n");
+        let enabled = read("Enabled = maybe\nVehicleAutoCenter = off\n");
+        std::fs::remove_file(&path).unwrap();
+        let noisy = noisy.expect("the readable lines are kept");
+        assert!(!noisy.enabled);
+        let vehicle = controller_vehicle(&noisy).expect("auto-center stays off");
+        assert!(!vehicle.keyboard_driving && vehicle.auto_center == AutoCenterMode::Off);
+        // As at startup, an unreadable `Enabled` keeps nothing.
+        assert!(enabled.is_none());
+        assert!(saved_bindings(&path).is_none());
+    }
+
+    #[test]
     fn launcher_key_labels_work_in_bindings_ini() {
         use larp_core::pad::PadControl;
 
@@ -7096,6 +7283,7 @@ pub(crate) mod tests {
             assert!(!parent_hwnd.is_null());
             let child = create_menu_child(parent_hwnd);
             assert!(!child.is_null());
+            assert!(!crate::modules::lifecycle::ime_tests::has_ime(child));
             assert_eq!(menu_proc(child, wm::WM_ERASEBKGND, 0, 0), 1);
             let expected = if wm::GetForegroundWindow() == parent_hwnd {
                 wm::MA_ACTIVATE as isize

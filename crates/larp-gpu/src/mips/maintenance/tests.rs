@@ -188,6 +188,35 @@ fn blocked_driver_does_not_hold_handles_and_split_drain_can_retry_a_busy_batch()
 }
 
 #[test]
+fn sparse_retirement_keeps_the_last_reference_until_after_unlock() {
+    let mut m = Mips::default();
+    let texture = Hosted::for_compaction_test(7);
+    let weak = Arc::downgrade(&texture);
+    m.store.by_name.insert(NAME, Stored {
+        hosted: texture,
+        key: [0; 14],
+        users: 0,
+        since: 1,
+        bytes: 65536,
+        hashes: None,
+    });
+    m.store.kept.insert(1, NAME);
+    m.store.kept_bytes = 65536;
+    let lock = RwLock::new(Some(m));
+    let removed = take_sparse_kept(&lock, Caller::Worker, |s| s.hosted.heap() == 7).unwrap();
+    {
+        let guard = lock.try_write().expect("storage can land before retirement");
+        let store = &guard.as_ref().unwrap().store;
+        assert!(store.by_name.is_empty() && store.kept.is_empty());
+        assert_eq!(store.kept_bytes, 0);
+        assert_eq!(store.going.front().unwrap().2, 65536);
+        assert_eq!(weak.strong_count(), 1);
+    }
+    drop(removed);
+    assert!(weak.upgrade().is_none());
+}
+
+#[test]
 fn worker_completes_its_scan_after_contention_while_submission_skips_it() {
     let (m, _, _) = fixture(1, true);
     let lock = RwLock::new(Some(m));

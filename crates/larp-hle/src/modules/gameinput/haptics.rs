@@ -90,6 +90,8 @@ const RATE: u32 = 48_000;
 const RING: usize = 4096;
 /// On top of the title's own gain for the group (the PS5's).
 const DEFAULT_GAIN_DB: f32 = 0.0;
+/// The same where the group keeps the Xbox gain ([`patch_gain`] left out).
+const XBOX_GROUP_GAIN_DB: f32 = 8.0;
 
 /// `mov edx, joaat("Haptics_XBOX_Gain")` in the audio settings'
 /// registration, and the same with the PS5 build's `Haptics_PS5_Gain`.
@@ -704,8 +706,12 @@ fn gain_from_text(text: Option<&str>) -> f32 {
     db.and_then(linear_gain).unwrap_or_else(|| 10f32.powf(DEFAULT_GAIN_DB / 20.0))
 }
 
-fn gain_from_env() -> f32 {
-    gain_from_text(std::env::var("LARP_HAPTICS_GAIN_DB").ok().as_deref())
+/// The start gain: the variable's, else what goes with the group's own gain.
+fn start_gain(text: Option<&str>, ps5_group: bool) -> f32 {
+    if text.is_none() && !ps5_group {
+        return 10f32.powf(XBOX_GROUP_GAIN_DB / 20.0);
+    }
+    gain_from_text(text)
 }
 
 /// The `PadHaptics` group, once the title has made it.
@@ -1103,7 +1109,10 @@ pub(super) unsafe fn apply_asked(base: usize, size: usize, exact: bool) {
             back.len(),
         );
     }
-    GAIN.store(gain_from_env().to_bits(), Ordering::Relaxed);
+    // The title takes the group's gain once, for whatever pad there is. The
+    // PS5's only with a DualSense there now: others keep the Xbox build's.
+    let ps5_group = exact && (setting == HapticsSetting::ForceOn || super::playstation::dualsense_present());
+    GAIN.store(start_gain(std::env::var("LARP_HAPTICS_GAIN_DB").ok().as_deref(), ps5_group).to_bits(), Ordering::Relaxed);
     TRAMPOLINE.store(trampoline as usize, Ordering::Relaxed);
     IMAGE.store(base, Ordering::Relaxed);
     let mut patch = [0x90u8; OUTPUT_PROLOGUE.len()];
@@ -1129,7 +1138,7 @@ pub(super) unsafe fn apply_asked(base: usize, size: usize, exact: bool) {
     HOOKED.store(true, Ordering::Release);
     if exact {
         // SAFETY: as this function's contract.
-        unsafe { install_parts(base, size) };
+        unsafe { install_parts(base, size, ps5_group) };
     } else {
         tracing::warn!("haptics: the gain, the engine settings and the controller's speaker are not placed, the title is another build");
     }
@@ -1150,10 +1159,12 @@ pub(super) unsafe fn apply_asked(base: usize, size: usize, exact: bool) {
 /// # Safety
 /// As [`apply_asked`]'s.
 #[cfg(windows)]
-unsafe fn install_parts(base: usize, size: usize) {
+unsafe fn install_parts(base: usize, size: usize, ps5_group: bool) {
     // SAFETY: as this function's contract.
-    let parts = unsafe { [("gain", patch_gain(base, size)), ("engine settings", super::engine_haptics::install(base, size))] };
-    for (what, result) in parts {
+    let gain = ps5_group.then(|| ("gain", unsafe { patch_gain(base, size) }));
+    // SAFETY: as this function's contract.
+    let engine = ("engine settings", unsafe { super::engine_haptics::install(base, size) });
+    for (what, result) in gain.into_iter().chain([engine]) {
         match result {
             Ok(()) => tracing::info!("haptics: {what}: as on the PS5"),
             Err(why) => tracing::warn!("haptics: {what}: not placed: {why}"),
@@ -2002,6 +2013,16 @@ mod tests {
         for junk in [None, Some(""), Some("x"), Some("NaN"), Some("inf")] {
             assert!(close(gain_from_text(junk), db(DEFAULT_GAIN_DB)), "{junk:?}");
         }
+    }
+
+    #[test]
+    fn without_the_ps5_group_gain_the_start_gain_makes_up_for_it() {
+        let close = |a: f32, b: f32| (a - b).abs() < 1e-4;
+        assert!(close(start_gain(None, true), 1.0));
+        assert!(close(start_gain(None, false), 10f32.powf(XBOX_GROUP_GAIN_DB / 20.0)));
+        // Asked for by hand: as it says, either way.
+        assert!(close(start_gain(Some("0"), false), 1.0));
+        assert!(close(start_gain(Some("0"), true), 1.0));
     }
 
     /// The gain at `hz` of what [`Band`] gives the pad, read the way the

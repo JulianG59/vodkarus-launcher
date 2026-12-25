@@ -189,12 +189,28 @@ struct PadState {
 }
 
 impl PadState {
+    /// Whether the right stick is held off its rest.
+    fn right_stick_active(&self) -> bool {
+        self.right_x.abs() > 0.25 || self.right_y.abs() > 0.25
+    }
+
     /// Whether anything on the pad is pressed or held off its rest.
     fn pressed(&self) -> bool {
         self.buttons != 0
-            || [self.left_trigger, self.right_trigger, self.left_x, self.left_y, self.right_x, self.right_y]
+            || self.right_stick_active()
+            || [self.left_trigger, self.right_trigger, self.left_x, self.left_y]
                 .iter()
                 .any(|v| v.abs() > 0.25)
+    }
+
+    /// The d-pad and stick directions held, a bit each.
+    fn directions(&self) -> u32 {
+        let axis = |v: f32, low: u32| if v < 0.0 { low } else if v > 0.0 { low << 1 } else { 0 };
+        self.buttons & (UP | DOWN | LEFT | RIGHT)
+            | axis(self.left_x, 1 << 16)
+            | axis(self.left_y, 1 << 18)
+            | axis(self.right_x, 1 << 20)
+            | axis(self.right_y, 1 << 22)
     }
 }
 
@@ -271,19 +287,6 @@ pub fn install_dualsense_triggers(hash: &str) {
     }
     #[cfg(not(windows))]
     let _ = hash;
-}
-
-/// Stops rumble and releases DualSense adaptive triggers on all open
-/// PlayStation pads (larpcity/larp#875); `true` when a pad was told to.
-pub fn stop_playstation_rumble() -> bool {
-    #[cfg(windows)]
-    {
-        playstation::stop_rumble()
-    }
-    #[cfg(not(windows))]
-    {
-        false
-    }
 }
 
 /// Releases DualSense adaptive triggers, stops rumble on PlayStation pads and
@@ -2908,6 +2911,8 @@ struct State {
     aircraft_pad: AircraftPadRouting,
     slots: [Slot; DEVICES],
     taps: taps::Taps,
+    /// What the keys held at the last poll ([`PadState::directions`]).
+    key_directions: u32,
     callbacks: Vec<Registration>,
     /// What outlives a poll of the remapped buttons.
     remaps: PadRemaps,
@@ -2966,6 +2971,7 @@ impl Hub {
                 aircraft_pad: Default::default(),
                 slots: Default::default(),
                 taps: Default::default(),
+                key_directions: 0,
                 callbacks: Vec::new(),
                 remaps: Default::default(),
                 pending: Vec::new(),
@@ -3156,6 +3162,9 @@ impl Hub {
             0
         };
         AIRCRAFT_PAD_ACTIONS.store(actions, Ordering::Release);
+        // A full push at 25% sensitivity stays under the threshold, so ask the
+        // stick as it comes whether it takes over from the mouse.
+        let right_stick_active = pad.is_some_and(|raw| raw.right_stick_active());
         let pad = pad.map(|raw| {
             let pad = sticks::shaped(raw, physical_zero, pads[0], &gameplay);
             if larp_gpu::framewarp::active() {
@@ -3164,7 +3173,7 @@ impl Hub {
             larp_gpu::framewarp::record_stick(pad.right_x, pad.right_y);
             pad
         });
-        let events = state.poll(&self.devices, pad, pad_moved.is_some(), keys);
+        let events = state.poll(&self.devices, pad, pad_moved.is_some(), right_stick_active, keys);
         drop(state);
         if was_open != mnk::menu_open() {
             // The look has now released or reclaimed the mouse, even if it hasn't moved.
@@ -3211,12 +3220,14 @@ impl Hub {
 
 impl State {
     /// A poll's state for the two devices: `pad` the host's pads joined,
-    /// `keys` the keyboard's.
+    /// `right_stick_active` whether their right stick was pushed before its
+    /// response was applied, `keys` the keyboard's.
     fn poll(
         &mut self,
         devices: &[Device; DEVICES],
         pad: Option<PadState>,
         pad_moved: bool,
+        right_stick_active: bool,
         keys: Vec<KeyState>,
     ) -> Vec<Event> {
         let now = now();
@@ -3237,19 +3248,15 @@ impl State {
         // when it is on (`mnk`), with a host pad or without; else the fixed
         // table's keys until a host pad has pressed something (with a pad
         // in the user's hands the keyboard is a keyboard).
-        let sample = match mnk::sample(&keys, &mut self.taps) {
+        let sample = match mnk::sample(&keys, &mut self.taps, right_stick_active) {
             _ if holding => mnk::Sample::default(),
             Some(sample) => sample,
             None if HOST_PAD_USED.load(Ordering::Relaxed) => mnk::Sample::default(),
             None => mnk::Sample { pad: fallback(&keys), ..Default::default() },
         };
-        // Compare the title's keys after F10 and pipeline filtering, before
-        // storing this poll. A retained virtual pad tap is not a new key.
-        let previous = match self.slots[KEYBOARD].history.back().map(|r| &r.value) {
-            Some(Value::Keys(keys)) => keys.as_slice(),
-            _ => &[],
-        };
-        menumouse::on_keys(&keys, previous, crate::mouselook::ui_mode);
+        // Before the taps: a retained virtual pad tap is not a new press.
+        let directions = sample.pad.directions();
+        menumouse::on_keys(directions, std::mem::replace(&mut self.key_directions, directions));
         let merged = sample.merge(pad, &mut self.taps, now);
         self.update(devices, PAD, Some(Value::Pad(merged)), now, &mut events);
         self.update(devices, KEYBOARD, Some(Value::Keys(keys)), now, &mut events);

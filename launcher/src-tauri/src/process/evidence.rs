@@ -31,6 +31,8 @@ pub(super) enum SdkFailure {
     Xdxr,
 }
 
+const DAMAGED_ARCHIVE: &str = "One of the game's .rpf archives contains damaged data. Look for \"request failed\" in launcher.log, replace the archive named there with an intact copy and check the storage drive.";
+
 /// The seconds a wait for the graphics card had stood when the fault came, by
 /// the loader's report of that fault.
 pub(super) fn card_wait_at_fault(report: &str) -> Option<u64> {
@@ -45,6 +47,13 @@ pub(super) fn archive_breakpoint(header: &str) -> bool {
         .strip_prefix("larp: unhandled exception 0x80000003 at larp-image-")
         .and_then(|site| site.strip_suffix(".dll+0x4da6315"))
         .is_some_and(|hash| hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// The file name in `mod <name> loaded (<path>).`, which the runtime prints
+/// for every native mod it loaded (apps/larp/src/mods.rs).
+fn loaded_mod(line: &str) -> Option<&str> {
+    let (_, path) = line.strip_prefix("mod ")?.strip_suffix(").")?.split_once(" loaded (")?;
+    path.rsplit(['\\', '/']).next().filter(|file| !file.is_empty())
 }
 
 /// The title's own crash reporter stops at this breakpoint, on its own
@@ -75,6 +84,9 @@ pub(super) fn trapped_import(line: &str) -> Option<&str> {
     .then_some(import)
 }
 
+/// The archive hint when the drive went away: the files are not at fault.
+pub(super) const DRIVE_LOST: &str = "Windows lost the drive with the game files while the game was running. Restart the PC, then check the drive's connection, temperature and firmware.";
+
 // #927 and #1346 share a breakpoint. Only a terminal request from this
 // child can establish what the decoder received. A retry may succeed.
 pub(super) struct ArchiveFailure {
@@ -83,6 +95,10 @@ pub(super) struct ArchiveFailure {
     pub(super) offset: u64,
     pub(super) file: String,
     pub(super) zeros: bool,
+    /// Windows no longer had the drive the archive is on.
+    pub(super) drive_lost: bool,
+    /// The whole record was read, but it is not a valid zlib stream.
+    pub(super) corrupt: bool,
 }
 
 impl ArchiveFailure {
@@ -95,8 +111,7 @@ impl ArchiveFailure {
             .split_once("\" offset=")?;
         let (offset, fields) = fields.split_once(' ')?;
         let packs = file == "packs.rpf";
-        let zeros = cause == "archive record was all zeros on both reads"
-            && (file.ends_with(".rpf") || file.ends_with(".ttpf"))
+        let whole = (file.ends_with(".rpf") || file.ends_with(".ttpf"))
             && file
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
@@ -107,7 +122,14 @@ impl ArchiveFailure {
                     size.parse::<u32>().is_ok_and(|n| n != 0)
                         && s.split_once(' ').is_some_and(|(read, _)| read == size)
                 });
-        if !packs && !zeros {
+        let zeros = whole && cause == "archive record was all zeros on both reads";
+        // The decoder's own verdicts on the bytes. Failed or skipped retries
+        // and size mismatches say nothing about the file.
+        let corrupt = whole
+            && (cause.starts_with("invalid ")
+                || cause.starts_with("incorrect ")
+                || cause == "unknown compression method");
+        if !packs && !zeros && !corrupt {
             return None;
         }
         Some(Self {
@@ -116,6 +138,27 @@ impl ArchiveFailure {
             offset: offset.parse().ok()?,
             file: file.to_owned(),
             zeros,
+            drive_lost: false,
+            corrupt,
+        })
+    }
+
+    /// ERROR_NO_SUCH_DEVICE and ERROR_DEVICE_NOT_CONNECTED. Other read errors
+    /// can come from a drive that is still there.
+    fn lost_drive(reason: &str, line: u64) -> Option<Self> {
+        let fields = reason.strip_prefix("reading the source options=0x")?;
+        let fields = fields
+            .strip_suffix(" hr=0x800701b1")
+            .or_else(|| fields.strip_suffix(" hr=0x8007048f"))?;
+        let (file, rest) = fields.split_once(" archive=\"")?.1.split_once("\" offset=")?;
+        Some(Self {
+            at: Instant::now(),
+            line,
+            offset: rest.split_once(' ')?.0.parse().ok()?,
+            file: file.to_owned(),
+            zeros: false,
+            drive_lost: true,
+            corrupt: false,
         })
     }
 }
@@ -237,6 +280,16 @@ impl FaultStack {
         }
     }
 
+    /// Whether one of these loaded mods is on the stack. The list matters:
+    /// `xinput1_4.dll` can be a mod or Windows' own.
+    pub(super) fn native_mod(&self, mods: &[String]) -> bool {
+        self.frames.iter().any(|frame| {
+            frame
+                .split_once("+0x")
+                .is_some_and(|(module, _)| mods.iter().any(|m| m.eq_ignore_ascii_case(module)))
+        })
+    }
+
     pub(super) fn rtss_dlss_fg(&self) -> bool {
         self.frames.windows(3).any(|frames| {
             frames
@@ -264,6 +317,8 @@ pub(super) struct Diagnostics {
     pub(super) stack: FaultStack,
     pub(super) terminal: Option<StartupError>,
     pub(super) image_error: Option<crash::ImageError>,
+    /// File names of the native mods the runtime loaded, in lower case.
+    pub(super) mods: Vec<String>,
     /// The runtime printed that it does not know the selected executable.
     pub(super) unknown_build: bool,
     pub(super) shader_pack_error: Option<String>,
@@ -333,6 +388,9 @@ impl Diagnostics {
         }
         self.observe_panic(line, lower);
         let trimmed = lower.trim();
+        if let Some(file) = loaded_mod(trimmed) {
+            self.mods.push(file.to_owned());
+        }
         let import_trap = kind == Kind::Play && trapped_import(&line.text).is_some();
         let gpu_failure = trimmed.starts_with("larp: host gpu failure:");
         let continuation = std::mem::replace(&mut self.pending_removal, gpu_failure);
@@ -369,16 +427,23 @@ impl Diagnostics {
                         && self.stderr_lines - a.line < 64
                         && archive_breakpoint(trimmed) =>
                 {
-                    if a.zeros && b.zeros {
+                    if a.drive_lost && b.drive_lost {
+                        Some((
+                            Instant::now(),
+                            DRIVE_LOST,
+                        ))
+                    } else if a.zeros && b.zeros {
                         Some((
                             Instant::now(),
                             "The game read only zeros from a compressed archive entry twice. Verify your game files and check the storage drive.",
                         ))
-                    } else if a.file == "packs.rpf" && b.file == "packs.rpf" {
+                    } else if a.file == "packs.rpf" && b.file == "packs.rpf" && !a.drive_lost && !b.drive_lost {
                         Some((
                             Instant::now(),
                             "The game could not read packs.rpf. Verify your game files and try again.",
                         ))
+                    } else if a.corrupt && b.corrupt && a.file == b.file {
+                        Some((Instant::now(), DAMAGED_ARCHIVE))
                     } else {
                         None
                     }
@@ -542,7 +607,9 @@ impl Diagnostics {
         if let Some(reason) =
             trace.strip_prefix("warn larp_hle::modules::dstorage: dstorage: request failed: ")
         {
-            if let Some(failure) = ArchiveFailure::parse(reason, self.stderr_lines) {
+            if let Some(failure) = ArchiveFailure::parse(reason, self.stderr_lines)
+                .or_else(|| ArchiveFailure::lost_drive(reason, self.stderr_lines))
+            {
                 self.archive_failures = [self.archive_failures[1].take(), Some(failure)];
             } else {
                 self.archive_failures = [None, None];

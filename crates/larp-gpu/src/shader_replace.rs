@@ -42,7 +42,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 use larp_shader::emit::sites::{RTAS_VIEWS, SLOT_RT_COUNTS, SLOT_RTAS, USER_RTAS, is_rtas_slot};
 use larp_shader::emit::{
@@ -378,6 +378,50 @@ fn road_supported(null: u32, heap_view: u32, whole_bias: bool) -> bool {
     null == 999_999 && heap_view == 606_783 && whole_bias
 }
 
+/// The filter of the ray-traced shadows of lamps, with a softer form of our own
+/// ([`smooth_shadows`]), and the digest in the container of the bundled file it
+/// stands for. A file of the player's own has another one and is always used.
+const LAMP_SHADOWS: ReplacementKey = (ReplacementHash(0xb1eb_5db3_61c1_0621), "compute");
+const LAMP_SHADOWS_DIGEST: [u8; 16] = [
+    0x3e, 0x03, 0x40, 0x63, 0x87, 0x47, 0xa3, 0xb6, 0x96, 0x2e, 0x5f, 0xe1, 0x01, 0xd6, 0x91, 0x40,
+];
+/// Part of the program, so that the shader folder of a release stays as it is.
+/// `shaders/smooth/README.md` says how it is made.
+const SMOOTH_LAMP_SHADOWS: &[u8] = include_bytes!("../../../shaders/smooth/b1eb5db361c10621.compute.dxil");
+
+/// What [`ask_smooth_shadows`] was given last.
+static ASKED_SMOOTH: AtomicBool = AtomicBool::new(true);
+
+/// Chooses the softer filter for the ray-traced shadows of lamps (the default)
+/// or the console's (`shadow_smoothing`). Read once, at the first lookup.
+pub fn ask_smooth_shadows(on: bool) {
+    ASKED_SMOOTH.store(on, Relaxed);
+}
+
+/// Whether this run uses the softer filter, logged once.
+fn smooth_shadows() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = ASKED_SMOOTH.load(Relaxed);
+        tracing::info!(on, "shader replacements: smooth lamp shadows (shadow_smoothing, LARP_SHADOW_SMOOTHING)");
+        on
+    })
+}
+
+/// The softer filter in place of the bundled one, if `base` is that one.
+fn smooth_form(base: &File) -> Option<File> {
+    if base.bytes.get(4..20) != Some(&LAMP_SHADOWS_DIGEST[..]) {
+        return None;
+    }
+    match parse_file(&base.path, SMOOTH_LAMP_SHADOWS.to_vec(), true) {
+        Ok((_, file)) => Some(file),
+        Err(why) => {
+            tracing::warn!(%why, "shader replacements: the smooth lamp shadows are not usable");
+            None
+        }
+    }
+}
+
 // #939 (ly05010419, LarpCity #5603): only bypass the Blackwell workaround
 // for the known structured -O3 build (DXC 1.8.2502.11, cs_6_6, -Qstrip_reflect,
 // updated for #3916 wide lighting tiles). load() validates the container and
@@ -432,6 +476,8 @@ struct Replacements {
     files: HashMap<ReplacementKey, File>,
     // The folder opens before adapter selection. Only the affected host activates this file.
     shadow_od: OnceLock<Option<File>>,
+    // Our softer filter for the shadows of lamps, once it is asked for.
+    smooth: OnceLock<Option<File>>,
 }
 
 /// The usable files of the folder, or why the folder was not read.
@@ -541,6 +587,11 @@ impl Replacements {
             crate::sampler::upscaler_bias_is_whole(),
         ) {
             return None;
+        }
+        if key == LAMP_SHADOWS && smooth_shadows()
+            && let Some(smooth) = self.smooth.get_or_init(|| smooth_form(base))
+        {
+            return Some(smooth);
         }
         if !self.needs_sidecar(key, use_od) {
             return Some(base);
@@ -915,7 +966,7 @@ fn read(dir: &Path, bundled: bool) -> Result<Replacements, String> {
         refused,
         "shader replacements: folder read"
     );
-    Ok(Replacements { files, shadow_od: OnceLock::new() })
+    Ok(Replacements { files, shadow_od: OnceLock::new(), smooth: OnceLock::new() })
 }
 
 /// The (hash, stage name, stage) a file of the folder is for, by its name:
@@ -1263,7 +1314,20 @@ fn load_file(path: &Path, bundled: bool) -> Result<(ReplacementKey, File), Strin
             "not named <16 lower-case hex digits>.<vertex|pixel|compute|mesh>.dxil (or .views, a declaration)".to_owned()
         );
     };
-    let mut bytes = std::fs::read(path).map_err(|e| format!("unreadable: {e}"))?;
+    let bytes = std::fs::read(path).map_err(|e| format!("unreadable: {e}"))?;
+    checked((hash, stage), kind, path, bytes, bundled)
+}
+
+/// [`load_file`] of bytes that are here already, under the name of `path`.
+fn parse_file(path: &Path, bytes: Vec<u8>, bundled: bool) -> Result<(ReplacementKey, File), String> {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    let (hash, stage, kind) = key(name, ".dxil").ok_or("not a replacement's name")?;
+    checked((hash, stage), kind, path, bytes, bundled)
+}
+
+fn checked(
+    key: ReplacementKey, kind: ShaderKind, path: &Path, mut bytes: Vec<u8>, bundled: bool,
+) -> Result<(ReplacementKey, File), String> {
     let c = Container::parse(&bytes).map_err(|e| format!("its container does not parse ({e})"))?;
     if c.size != bytes.len() {
         return Err(format!("{} bytes, its container {}", bytes.len(), c.size));
@@ -1271,7 +1335,7 @@ fn load_file(path: &Path, bundled: bool) -> Result<(ReplacementKey, File), Strin
     let part = c.part(FourCC::DXIL).ok_or("a container without a DXIL part")?;
     let program = DxilProgram::parse(part.data).map_err(|e| format!("its DXIL part does not parse: {e}"))?;
     if program.kind != kind {
-        return Err(format!("a {:?} program, named {stage}", program.kind));
+        return Err(format!("a {:?} program, named {}", program.kind, key.1));
     }
     if c.part(FourCC::RTS0).is_some() {
         return Err("it has a root signature of its own (RTS0); the host's is made from the translation".to_owned());
@@ -1300,7 +1364,7 @@ fn load_file(path: &Path, bundled: bool) -> Result<(ReplacementKey, File), Strin
         tuavs: Vec::new(),
         interface: None,
     };
-    Ok(((hash, stage), file))
+    Ok((key, file))
 }
 
 /// The resources a container binds by register (`PSV0`: the runtime
@@ -1826,6 +1890,27 @@ mod tests {
     }
 
     #[test]
+    fn smooth_lamp_shadows_stand_for_the_bundled_filter_only() {
+        // The compiled file belongs to this source. Compile it again after a change (shaders/smooth/README.md).
+        let source = include_str!("../../../shaders/smooth/b1eb5db361c10621.compute.hlsl").replace("\r\n", "\n");
+        assert_eq!(source.len(), 22483);
+        assert_eq!(super::SMOOTH_LAMP_SHADOWS.len(), 7612);
+
+        let bundled = |digest: [u8; 16]| {
+            let mut file = test_file(0);
+            file.path = "b1eb5db361c10621.compute.dxil".into();
+            file.bytes = vec![0; 32];
+            file.bytes[4..20].copy_from_slice(&digest);
+            file
+        };
+        let smooth = super::smooth_form(&bundled(super::LAMP_SHADOWS_DIGEST)).expect("the built-in form is usable");
+        assert!(!smooth.digest_set && smooth.bytes == super::SMOOTH_LAMP_SHADOWS);
+        assert!(smooth.views.is_empty() && smooth.interface.is_none());
+        assert!(super::smooth_form(&bundled([7; 16])).is_none(), "a player's own file stays");
+        assert_eq!(super::LAMP_SHADOWS, super::key("b1eb5db361c10621.compute.dxil", ".dxil").map(|k| (k.0, k.1)).unwrap());
+    }
+
+    #[test]
     fn packaged_road_needs_the_portable_heap_layout_and_the_whole_bias() {
         assert!(super::road_supported(999_999, 606_783, true));
         for (null, heap_view, whole) in [
@@ -1897,7 +1982,7 @@ mod tests {
                     }
                     files.insert(*key, file);
                 }
-                Replacements { files, shadow_od: OnceLock::new() }
+                Replacements { files, shadow_od: OnceLock::new(), smooth: OnceLock::new() }
             };
             let without = folder(None).identity(false);
             assert_eq!(folder(Some(true)).active(*key, false).is_some(), used);
@@ -1954,7 +2039,7 @@ mod tests {
             }
             files.insert(key, file);
         }
-        assert!(super::FOLDER.set(Ok(Replacements { files, shadow_od: OnceLock::new() })).is_ok());
+        assert!(super::FOLDER.set(Ok(Replacements { files, shadow_od: OnceLock::new(), smooth: OnceLock::new() })).is_ok());
         let told = || {
             use larp_shader::emit;
             (emit::view_heap_limit(), emit::view_title_limit(), emit::settings_generation())
@@ -2231,6 +2316,7 @@ mod tests {
         let folder = |base, od: Option<u8>| Replacements {
             files: [(SHADOW, file(base)), (pixel, file(3)), (other, file(4))].into(),
             shadow_od: od.map_or_else(OnceLock::new, |byte| OnceLock::from(Some(file(byte)))),
+            smooth: OnceLock::new(),
         };
         let mut portable = folder(1, None);
         let without_face = portable.identity(false);
@@ -2296,8 +2382,9 @@ mod tests {
         let with = Replacements {
             files: [(super::RAW_MATERIAL, test_file(7)), (other, test_file(4))].into(),
             shadow_od: OnceLock::new(),
+            smooth: OnceLock::new(),
         };
-        let without = Replacements { files: [(other, test_file(4))].into(), shadow_od: OnceLock::new() };
+        let without = Replacements { files: [(other, test_file(4))].into(), shadow_od: OnceLock::new(), smooth: OnceLock::new() };
         assert_eq!(crate::rrraw::requested(), raw);
         assert_eq!(with.active(super::RAW_MATERIAL, false).is_none(), raw);
         assert_eq!(with.active(other, false).unwrap().bytes, [4]);
@@ -2441,6 +2528,7 @@ mod tests {
         let folder = Replacements {
             files: std::collections::HashMap::from([(promoted_key, promoted_file), (plain_key, plain_file)]),
             shadow_od: OnceLock::new(),
+            smooth: OnceLock::new(),
         };
         // With promotions disabled on this thread, the promoted replacement is cleanly
         // bypassed (`None`, zero refusals) while non-promoted replacements stay active.

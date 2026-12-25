@@ -75,8 +75,7 @@ function updateSyncPill(): void {
   }
   pill.role = 'status'
   pill.classList.remove('is-error')
-  pill.hidden = state.tab === 'Play' && !state.savingCount && !state.saveFlashText
-  if (pill.hidden) return
+  pill.hidden = false
   if (state.savingCount > 0) {
     pill.classList.add('is-busy')
     pill.innerHTML = `<span class="dot live"></span><span>${tx('Saving…')}</span>`

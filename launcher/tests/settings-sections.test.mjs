@@ -102,6 +102,17 @@ test('Aspect edits persist only resolution, keep the toggle and update grouped c
   launch.ultrawide = true
   assert.match(app.renderAspectRatioRow(), /value="default" selected>Auto \(21:9\)/)
   assert.equal(app.resolutionHints('default'), '')
+  // A size from uw-options.ini is known, also without a usable display size.
+  for (const display of [{ displayWidth: 3840, displayHeight: 2160 }, { displayWidth: 7681, displayHeight: 2160 }, {}]) {
+    app.hardware = { ...display, fixedSize: [2560, 1080] }
+    assert.match(app.renderAspectRatioRow(), /value="default" selected>Auto \(21:9\)/)
+    assert.match(select(), /Auto \(2560x1080\)/)
+  }
+  app.hardware = { displayWidth: 3840, displayHeight: 2160, fixedSize: [2560, 1080] }
+  assert.match(app.resolutionHints('default'), /Black bars: 21:9 picture on a 16:9 display/)
+  launch.ultrawide = false
+  assert.match(app.renderAspectRatioRow(), /value="default" selected>Auto \(16:9\)/)
+  launch.ultrawide = true
   app.hardware = undefined
   assert.match(app.renderAspectRatioRow(), /value="default" selected>Auto<\/option>/)
   change('3:2')
@@ -142,7 +153,7 @@ test('each editable launcher, title, path and binding setting has exactly one se
     ...padActions.map((_, at) => padKey(at)),
     ...actions, ...Object.keys(bindingDefaults),
     'theme', 'palette', 'language', 'uiScale', 'version', 'experimental', 'keybinds', 'buttons', 'preset', 'driverProfile',
-    'rememberWindowState', 'playtime', 'desktopShortcut', 'aspectRatio',
+    'rememberWindowState', 'playtime', 'desktopShortcut', 'aspectRatio', 'quitGame', 'longPage', 'playPage', 'clearNews',
   ]
   const keys = sections.flatMap(s => s.keys)
   assert.equal(keys.length, new Set(keys).size)
@@ -255,7 +266,7 @@ test('both curve controls select Linear for missing and explicit linear values',
 
 test('percentage sliders round-trip runtime choices and respect custom defaults', () => {
   assert.deepEqual([...percentageKeys].sort(), [
-    'color_filter', 'crowd_density', 'draw_scale', 'left_stick_sensitivity', 'panel_scale', 'right_stick_sensitivity', 'traffic_density',
+    'color_filter', 'crowd_density', 'draw_scale', 'left_stick_sensitivity', 'overlay_opacity', 'panel_scale', 'right_stick_sensitivity', 'traffic_density',
   ])
   for (const key of percentageKeys) {
     const name = title.split('key: "' + key + '"')[1].match(/choices: (\w+)/)[1]
@@ -273,7 +284,7 @@ test('percentage sliders round-trip runtime choices and respect custom defaults'
       assert.equal(slider.isDefault, false)
       assert.equal(slider.max, choices.length - 1)
     }
-    const fallback = key === 'color_filter' ? '0%' : undefined
+    const fallback = key === 'color_filter' ? '0%' : key === 'overlay_opacity' ? '80%' : undefined
     const auto = percentageSlider(choices, 'default', fallback)
     const defaultValue = fallback ?? '100%'
     assert.equal(auto.text, defaultValue)
@@ -459,7 +470,7 @@ function resetFixture() {
     boot: { defaultLaunch: { console: 'series-s', resolution: 'default' } },
     values: { frame_rate: '30', draw_scale: '85%', bvh_quality: 'high' }, pendingSettingWrites: { frame_rate: '60' },
     bindingDefaults, bindingChanged, bindingsState: { ...bindingDefaults, invertY: true, keys: defaultKeys },
-    hasCustomTokenOverrides: () => false, detectActivePreset: () => 'icarus', readUiScale: () => 'auto',
+    hasCustomTokenOverrides: () => false, detectActivePreset: () => 'icarus', readUiScale: () => 'auto', fixedPages: () => false, playPageOn: () => true, keepNews: () => false, noteNews() {},
     activeConsoleProfile: () => 'series-x', clearTrimUndo(all) { state.cleared = all },
     confirmSection: async () => false, saveConfig: () => calls.push('config'),
     flushSettingWrites: () => calls.push({ ...state.pendingSettingWrites }), drawSettingsTabContent() {},
@@ -586,9 +597,11 @@ test('the overlay shortcut stays editable when the launch overlay is off', () =>
   state.renderFieldByKey = key => key
   state.hdrSliderFields = []
   state.values.perf_overlay = 'off'
-  const html = state.fields(['panel_scale', 'panel_key'])
+  const html = state.fields(['panel_scale', 'panel_position', 'overlay_opacity', 'panel_key'])
   assert.match(html, /panel_key/)
+  assert.match(html, /overlay_opacity/)
   assert.doesNotMatch(html, /panel_scale/)
+  assert.doesNotMatch(html, /panel_position/)
 })
 
 test('the F10 rain override is hidden at default, counted when set, and cleared by Game reset', async () => {
@@ -646,7 +659,7 @@ test('settings shortcuts follow keyboard focus even after hover and ignore modif
   }))
   const state = {
     document: { documentElement: {}, activeElement: { closest: () => rows[0] }, querySelectorAll: () => rows },
-    stepRow: row => calls.push('step ' + row.name), showRow() {},
+    stepRow: row => calls.push('step ' + row.name), showRow() {}, noteNews() {},
   }
   runInNewContext(launcherScript(handlers.map(node => node.getText().replace(/^export /, '')).join('\n')), state)
   const event = { target: { closest: () => null }, preventDefault() {} }
@@ -835,7 +848,8 @@ test('frame generation disclaimers render in the right inspector instead of inli
     isNvidiaGpu: () => true,
     isIntelGpu: () => false,
     selectedFrameGenProvider: () => 'none',
-    t: String, esc: String, tx: String,
+    config: { launch: { vsync: true } },
+    t: (text, ...args) => text.replace(/\{(\d)\}/g, (_, i) => args[i]), esc: String, tx: String,
     defaultText: () => 'Auto', choices: () => [{ textContent: 'FSR' }], checked: () => true,
   }
   runInNewContext(launcherScript(fns.map(node => node.getText().replace(/^export /, '')).join('\n')), s)
@@ -853,8 +867,18 @@ test('frame generation disclaimers render in the right inspector instead of inli
   s.showRow(makeRow())
   assert.match(info.innerHTML, /Intel XeSS Frame Generation runs at 2× on NVIDIA\/AMD GPUs/)
 
+  assert.doesNotMatch(info.innerHTML, /With VSync/, 'these generators run at 2×')
+
   values.frame_generator = 'dlss'
   s.selectedFrameGenProvider = () => 'unlocker'
+  const warned = rate => {
+    values.frame_generation = rate
+    s.showRow(makeRow())
+    return /With VSync, .* At 60 Hz, (\S+) leaves only (\d+) real frames per second\./.exec(info.innerHTML)?.slice(1).join(' ')
+  }
+  assert.deepEqual(['2x', '4x', '3x'].map(warned), [undefined, '4× 15', '3× 20'])
+  s.config.launch.vsync = false
+  assert.equal(warned('3x'), undefined)
   s.showRow(makeRow())
   assert.match(info.innerHTML, /Unlocker note\./)
   assert.doesNotMatch(info.innerHTML, /FSR Frame Generation supports 2× only\./)
@@ -900,10 +924,10 @@ test('settings redraw stays at the top and keeps the selected row in place once 
     querySelector: selector => selector === '.setting-row.focused' ? row(250) : null,
   }
   const s = {
-    settingsTab: 'graphics', changedOnly: false, search: '', definitions: new Map(), parents,
-    el: id => id === 'settings-content' ? host : {}, searchTerms: () => [], settingsSections: () => [],
+    tab: 'Settings', settingsTab: 'graphics', changedOnly: false, search: '', definitions: new Map(), parents,
+    el: id => ['settings-content', 'settings-scroll', 'canvas'].includes(id) ? host : {}, searchTerms: () => [], newsSearch() {}, t: String, settingsSections: () => [],
     document: { createDocumentFragment: () => ({ childElementCount: 1 }) },
-    currentFit: () => ({}), replaceSettingsRows: () => next, syncSettingsCounts() {}, showRow() {},
+    currentFit: () => ({}), replaceSettingsRows: () => next, syncSettingsCounts() {}, showRow() {}, noteNews() {},
     drawGraphicsTop() {}, showPreset() {}, drawVramCard() {},
     renderInspectorNotes: () => '', focusRow() {}, updateSyncPill() {}, updateChrome() {}, watchPadLook() {},
   }
@@ -915,6 +939,9 @@ test('settings redraw stays at the top and keeps the selected row in place once 
   host.scrollTop = 30
   s.drawSettingsTabContent()
   assert.equal(host.scrollTop, 70, 'already scrolled views retain the relative row offset')
+  s.tab = 'Saves'
+  s.drawSettingsTabContent()
+  assert.equal(host.scrollTop, 70, 'a redraw above the page in use does not scroll')
 })
 
 test('sliders keep pointer capture during input and restore focus when dependent rows refresh on commit', () => {

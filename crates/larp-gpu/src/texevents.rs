@@ -1578,6 +1578,9 @@ struct Late {
     shape: Arc<Shape>,
     address: u64,
     read_by: ReadBy,
+    // The shard and the upload queue share this event. Whichever takes
+    // it out of the worker backlog first clears its one pressure marker.
+    pressure: Mutex<Option<crate::list::DetileQueued>>,
     state: Mutex<Bytes>,
     /// Both readers must finish this event before advancing in queue order.
     settled: Condvar,
@@ -1638,10 +1641,16 @@ impl Late {
     fn new(hosted: Arc<Hosted>, shape: Arc<Shape>, address: u64, read_by: ReadBy) -> Arc<Late> {
         Arc::new(Late {
             hosted, shape, address, read_by,
+            pressure: Mutex::new(None),
             state: Mutex::new(Bytes::Waiting),
             settled: Condvar::new(),
             deferred: OnceLock::new(),
         })
+    }
+
+    fn leave_backlog(&self) {
+        let marker = lock(&self.pressure).take();
+        drop(marker);
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, Bytes> {
@@ -1692,6 +1701,9 @@ impl Late {
     // event mutex, never the shard, registry or upload queue.
     fn read_turn(&self, turn: ReadTurn<'_>, read: impl FnOnce(&mut Option<UploadCharge>) -> Bytes) -> bool {
         let by_drain = matches!(turn, ReadTurn::Drain);
+        if by_drain {
+            self.leave_backlog();
+        }
         {
             let mut state = self.state();
             // A drain-only event holds the worker's place even before its
@@ -1787,6 +1799,7 @@ impl Late {
     // reader still owns its turn. Read was already settled, so neither
     // release nor take may send a second wake for a now different head.
     fn discard(&self) -> Option<u64> {
+        self.leave_backlog();
         let mut state = self.state();
         let (next, freed, resume) = match *state {
             Bytes::Dropped | Bytes::Cancelled => return None,
@@ -1907,7 +1920,15 @@ fn read_bytes(late: &Late, by_drain: bool, charge: &mut Option<UploadCharge>) ->
     Bytes::Read(Some((buffer, offset)), 0)
 }
 
-type QueuedRead = (Arc<Late>, crate::list::DetileQueued);
+struct QueuedRead(Arc<Late>);
+
+impl Drop for QueuedRead {
+    fn drop(&mut self) {
+        // Includes shutdown with pending reads in either the shard or
+        // its per-address queues. The upload itself stays drainable.
+        self.0.leave_backlog();
+    }
+}
 
 enum ShardWork {
     Read(QueuedRead),
@@ -1926,8 +1947,8 @@ struct Shard {
 
 impl Shard {
     fn push(&self, late: Arc<Late>) {
-        let queued = (late, crate::list::DetileQueued::new());
-        lock(&self.waiting).push_back(ShardWork::Read(queued));
+        *lock(&late.pressure) = Some(crate::list::DetileQueued::new());
+        lock(&self.waiting).push_back(ShardWork::Read(QueuedRead(late)));
         self.ready.notify_one();
     }
 
@@ -1950,18 +1971,19 @@ impl Shard {
     }
 
     fn pop(&self) -> Arc<Late> {
-        let ShardWork::Read((late, _)) = self.next() else {
+        let ShardWork::Read(queued) = self.next() else {
             unreachable!("a sequential shard never defers an address");
         };
-        late
+        queued.0.clone()
     }
 
     fn run_deferred(self: &Arc<Self>, mut read: impl FnMut(&Late, &mut Option<UploadCharge>) -> Bytes) {
         // A key means the head is still owned by the drain. Only its
-        // followers live here and keep their queue-pressure markers until
-        // actually dequeued. The upload queue still owns every event.
+        // followers live here. They stay counted until dequeued, read by
+        // the drain or discarded. The upload queue still owns every event.
         let mut blocked = HashMap::<u64, VecDeque<QueuedRead>>::new();
-        let mut try_read = |(late, queued): QueuedRead| {
+        let mut try_read = |queued: QueuedRead| {
+            let late = queued.0.clone();
             drop(queued);
             late.read_turn(ReadTurn::Defer(self), |charge| read(&late, charge))
         };
@@ -7597,6 +7619,41 @@ mod registry_tests {
     }
 
     #[test]
+    fn settled_followers_leave_pressure_before_the_worker_resumes() {
+        let shard = Arc::new(Shard::default());
+        let hosted = Hosted::for_compaction_test(0);
+        let head = queued_texture(&hosted, 1, 3, ReadBy::DrainOnly);
+        let drained = queued_texture(&hosted, 1, 2, ReadBy::Either);
+        let cancelled = queued_texture(&hosted, 1, 1, ReadBy::Either);
+        let live = queued_texture(&hosted, 1, 0, ReadBy::Either);
+        for event in [&head, &drained, &cancelled, &live] {
+            shard.push(event.clone());
+        }
+        shard.push(queued_texture(&hosted, 2, 0, ReadBy::Either));
+        lock(&shard.waiting).push_back(ShardWork::Stop);
+
+        let counted = |event: &Late| lock(&event.pressure).is_some();
+        let mut reads = Vec::new();
+        shard.run_deferred(|event, _| {
+            reads.push(event.address);
+            assert!(!counted(event));
+            if event.address == 2 {
+                // The worker passed the blocked address. The drain can
+                // reach its followers before the queued wake is consumed.
+                assert!(counted(&drained) && counted(&cancelled) && counted(&live));
+                head.read_with(true, |_| Bytes::Read(None, 0));
+                drained.read_with(true, |_| Bytes::Read(None, 0));
+                assert_eq!(cancelled.discard(), Some(0));
+                assert!(!counted(&drained) && !counted(&cancelled));
+                assert!(counted(&live));
+            }
+            Bytes::Read(None, 0)
+        });
+        assert_eq!(reads, [2, 1]);
+        assert!(!counted(&live));
+    }
+
+    #[test]
     fn release_resumes_followers_only_until_the_next_blocker() {
         let shard = Arc::new(Shard::default());
         let hosted = Hosted::for_compaction_test(0);
@@ -7644,6 +7701,7 @@ mod registry_tests {
         shard.run_deferred(|_, _| unreachable!());
         assert!(head.deferred.get().is_some());
         assert_eq!(Arc::strong_count(&follower), 1);
+        assert!(lock(&follower.pressure).is_none());
         drop(shard);
         assert!(weak.upgrade().is_none());
         assert_eq!(head.discard(), Some(0));

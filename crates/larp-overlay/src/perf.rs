@@ -140,14 +140,14 @@ mod tests {
             lows: Some(Lows { one_percent_ms: 19.6, tenth_percent_ms: 26.3, longest_ms: 41.7 }),
             ..PerfView::default()
         };
-        assert_eq!(v.size(), Size::new(280.0, 119.0));
+        assert_eq!(v.size(), Size::new(280.0, 125.0));
         check_size(&v, 1.23);
         v.frame_generation = Some(FrameGeneration { backend: "DLSS".into(), ratio: 2.0, fps: 124.0 });
-        assert_eq!(v.size(), Size::new(280.0, 119.0));
+        assert_eq!(v.size(), Size::new(280.0, 125.0));
         v.limiter = Some(Limiter {
             headline: "VRAM nearly full".into(), figure: None, tip: Some("Lower texture quality".into()), urgent: true,
         });
-        assert!(v.size().height > 119.0);
+        assert!(v.size().height > 125.0);
         check_size(&v, 0.82);
         v.full = Some(Box::default());
         let sparse = Layout::new(&v);
@@ -169,7 +169,7 @@ mod tests {
     }
 
     #[test]
-    fn compact_graph_ends_at_the_corners_and_joins_the_warning() {
+    fn compact_graph_is_a_card_below_the_warning() {
         let mut v = PerfView {
             fps: Some(62.0), frame_ms: Some(16.1), render: Some(([1280, 720], [1920, 1080])),
             ..Default::default()
@@ -181,9 +181,9 @@ mod tests {
                     backend: "DLSS".into(), ratio, fps: 62.0 * ratio,
                 });
                 let layout = Layout::new(&v);
-                assert_eq!(layout.size, Size::new(280.0, 180.0));
+                assert_eq!(layout.size, Size::new(280.0, 192.0));
                 let (r, Block::Graph(_)) = layout.blocks.last().unwrap() else { panic!() };
-                assert_eq!((r.x, r.y, r.width, r.height), (0.0, 117.0, 280.0, 63.0));
+                assert_eq!((r.x, r.y, r.width, r.height), (0.0, 123.0, 280.0, 63.0));
                 let picture = v.draw(&Theme::EMBER, 1.0);
                 assert!(!picture.span(picture.height - 1).contains(&0));
             }
@@ -193,8 +193,8 @@ mod tests {
         });
         let layout = Layout::new(&v);
         let [.., (strip, Block::Limiter { .. }), (graph, Block::Graph(_))] = layout.blocks.as_slice() else { panic!() };
-        assert_eq!(strip.bottom(), graph.y);
-        assert_eq!(graph.bottom(), layout.size.height);
+        assert_eq!(strip.bottom() + 6.0, graph.y);
+        assert_eq!(graph.bottom() + 6.0, layout.size.height);
         let without_graph = strip.bottom() + 12.0;
         v.frames_ms.clear();
         assert_eq!(v.size().height, without_graph);
@@ -219,7 +219,7 @@ mod tests {
         ]));
         v.full = Some(Box::default());
         let full = Layout::new(&v);
-        assert!(matches!(&full.blocks[2], (r, Block::Graph(_)) if r.height == 105.0 && r.y == 89.0));
+        assert!(matches!(&full.blocks[2], (r, Block::Graph(_)) if r.height == 105.0 && r.y == 95.0));
     }
 
     #[test]

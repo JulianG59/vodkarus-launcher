@@ -95,8 +95,9 @@ fn allocator_flags() -> u32 {
 
 // Larger blocks amortize driver heap creation, but each size pool can
 // retain an empty block and compaction normally waits for three top blocks of slack.
-// The choice lasts for the run. Allow for a 10-12 GiB launch budget falling
-// below 10 GiB while streaming (#871), even with ample room at startup.
+// The choice lasts for the run. A 10-12 GiB launch budget can fall below
+// 10 GiB while streaming (#871), and 64 MiB blocks kept a median of 244 MB
+// free there, so it takes the small blocks even with ample room at startup.
 const BLOCK: u64 = 64 << 20;
 const BLOCK_COMPACT: u64 = 32 << 20;
 const BLOCK_STREAMING: u64 = 128 << 20;
@@ -109,11 +110,11 @@ fn select_block_size(override_mb: Option<&str>, figures: Option<crate::cardmem::
         return mb << 20;
     }
     match crate::cardmem::pressure_figures(figures) {
-        Some(f) if f.budget < 10 << 30 || f.target().saturating_sub(f.used) < 4 << 30 => {
+        Some(f) if f.budget <= 12 << 30 || f.target().saturating_sub(f.used) < 4 << 30 => {
             BLOCK_COMPACT
         }
-        Some(f) if f.budget > 12 << 30 => BLOCK_STREAMING,
-        _ => BLOCK,
+        Some(_) => BLOCK_STREAMING,
+        None => BLOCK,
     }
 }
 
@@ -553,10 +554,10 @@ mod tests {
         assert_eq!(select_block_size(None, card(14 * GIB, GIB)), BLOCK_STREAMING);
         assert_eq!(select_block_size(None, card(7 * GIB, GIB)), BLOCK_COMPACT);
         assert_eq!(select_block_size(None, card(10 * GIB - 1, 0)), BLOCK_COMPACT);
-        assert_eq!(select_block_size(None, card(10 * GIB, 0)), BLOCK);
-        assert_eq!(select_block_size(None, card(12 * GIB, 0)), BLOCK);
+        assert_eq!(select_block_size(None, card(10 * GIB, 0)), BLOCK_COMPACT);
+        assert_eq!(select_block_size(None, card(12 * GIB, 0)), BLOCK_COMPACT);
         assert_eq!(select_block_size(None, card(12 * GIB + 1, 0)), BLOCK_STREAMING);
-        for (budget, expected) in [(11 * GIB, BLOCK), (16 * GIB, BLOCK_STREAMING)] {
+        for (budget, expected) in [(11 * GIB, BLOCK_COMPACT), (16 * GIB, BLOCK_STREAMING)] {
             let used = card(budget, 0).unwrap().target() - 4 * GIB;
             assert_eq!(select_block_size(None, card(budget, used)), expected);
             assert_eq!(select_block_size(None, card(budget, used + 1)), BLOCK_COMPACT);
@@ -574,7 +575,7 @@ mod tests {
             used: 1295 << 20,
         };
         let block = select_block_size(None, Some(launch));
-        assert_eq!(block, BLOCK);
+        assert_eq!(block, BLOCK_COMPACT);
         assert!(compaction_wanted(1408 << 20, 1033 << 20, block, true));
         assert!(!compaction_wanted_with(1408 << 20, 1033 << 20, BLOCK_STREAMING, true, || false));
         assert!(compaction_wanted_with(1408 << 20, 1033 << 20, BLOCK_STREAMING, true, || true));

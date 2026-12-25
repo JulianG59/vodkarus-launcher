@@ -38,7 +38,7 @@ function setup(gameDisplay, displays, gameDisplayName = '') {
   const launch = { console: 'series-x', resolution: 'default', ultrawide: false }
   state.boot = { defaultLaunch: { ...launch, gameDisplay: 'last', gameDisplayName: '' } }
   state.config = { activeProfile: 'Default', profiles: {}, language: 'en', theme: { preset: 'ember', colors: {} },
-    paths: { dataDir: 'D:\\data' }, launch: { ...launch, gameDisplay, gameDisplayName } }
+    paths: { dataDir: 'D:\\data', larpExe: 'D:\\vodka\\vodkarus.exe' }, launch: { ...launch, gameDisplay, gameDisplayName } }
   state.displays = displays
   state.hardware = { displayWidth: 3840, displayHeight: 2160 }
   state.hardwarePending = false
@@ -85,7 +85,7 @@ test('Auto resolution follows the display the game opens on', async () => {
   assert.equal(size(), '3840x2160')
   answer = () => ({ displays: twins, width: 2560, height: 1440 })
   await refreshDisplays()
-  assert.deepEqual(calls, [['game_displays', { choice: RIGHT, dataDir: 'D:\\data' }]])
+  assert.deepEqual(calls, [['game_displays', { choice: RIGHT, dataDir: 'D:\\data', larpExe: 'D:\\vodka\\vodkarus.exe' }]])
   assert.equal(size(), '2560x1440')
   assert.equal(redraws, 1)
   await refreshDisplays()
@@ -105,12 +105,25 @@ test('Auto resolution follows the display the game opens on', async () => {
   assert.equal(size(), '1920x1080')
 })
 
+test('the size in uw-options.ini is read again with the displays', async () => {
+  setup('last', twins)
+  const size = ultrawide => outputSize('series-x', 'default', state.hardware, ultrawide)
+  const found = { displays: twins, width: 3840, height: 2160 }
+  answer = () => ({ ...found, fixed: [2176, 1224] })
+  await refreshDisplays()
+  assert.deepEqual([size(true), size(false), redraws], ['2176x1224', '3840x2160', 1])
+  answer = () => ({ ...found, fixed: null })
+  await refreshDisplays()
+  assert.deepEqual([size(true), redraws], ['3840x2160', 2])
+})
+
 test('choosing a display keeps its name for when it is disconnected', async () => {
   setup('last', twins)
   // The save indicators have no page here.
   document.getElementById = document.querySelector = () => null
   document.querySelectorAll = () => []
   answer = command => command === 'game_displays' ? { displays: twins, width: 2560, height: 1440 } : undefined
+  state.tab = 'Settings'
   setLaunchOptionValue('gameDisplay', RIGHT)
   await state.configQueue
   const saved = calls.find(([command]) => command === 'save_config')[1].config.launch

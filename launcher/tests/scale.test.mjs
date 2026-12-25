@@ -45,12 +45,12 @@ test('auto UI zoom scales cleanly across compact, default, 1080p, 1440p and 4K w
   assert.equal(computeAutoUiZoom(1040, 700, 0), 1)
 })
 
-test('header keeps the official domain visible until only icons fit and restores labels as space returns', () => {
+test('header names the project until only icons fit and restores the names as space returns', () => {
   const fn = statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'fitTopBar')
   const classes = new Set()
   let available = 380
   const nav = {
-    getBoundingClientRect: () => ({ width: available + (classes.has('support-icons') ? 100 : 0) }),
+    getBoundingClientRect: () => ({ width: available }),
     querySelectorAll: () => [
       { getBoundingClientRect: () => ({ left: 0, right: 80 }) },
       { getBoundingClientRect: () => ({ left: 220, right: classes.has('compact-links') ? 290 : 360 }) },
@@ -65,8 +65,7 @@ test('header keeps the official domain visible until only icons fit and restores
   for (const [width, expected] of [
     [380, []],
     [300, ['compact-links']],
-    [260, ['compact-links', 'support-icons']],
-    [190, ['compact-links', 'support-icons', 'icon-links']],
+    [260, ['compact-links', 'icon-links']],
     [380, []],
   ]) {
     available = width

@@ -155,18 +155,8 @@ fn trigger_setting() -> TriggerSetting {
     *SETTING
 }
 
-/// Trimmed boolean flag parser (`1`/`on`/`true`/`yes`).
-pub(super) fn parse_flag(raw: Option<&str>) -> bool {
-    raw.map(str::trim).is_some_and(|v| {
-        v == "1"
-            || v.eq_ignore_ascii_case("on")
-            || v.eq_ignore_ascii_case("true")
-            || v.eq_ignore_ascii_case("yes")
-    })
-}
-
 pub(super) fn env_flag(name: &str) -> bool {
-    parse_flag(std::env::var(name).ok().as_deref())
+    larp_core::switch::is_on(std::env::var(name).ok().as_deref())
 }
 
 /// Whether a PlayStation pad is currently connected (initialized from
@@ -1652,20 +1642,6 @@ pub(super) fn mode() -> Mode {
         parse_dualsense_mode(std::env::var("LARP_DUALSENSE").ok().as_deref())
     });
     *MODE
-}
-
-/// Whether PlayStation capacitive touchpad world-map navigation should keep
-/// the `mapmouse` map camera hooks installed even under `LARP_CONTROLS=pad`.
-#[allow(dead_code)] // live F10 setting in LarpCity; VODKA sets it at start
-pub(crate) fn touchpad_map_enabled() -> bool {
-    #[cfg(windows)]
-    {
-        mode() != Mode::Off && super::touchpad::mode().map_enabled()
-    }
-    #[cfg(not(windows))]
-    {
-        false
-    }
 }
 
 /// Whether a PlayStation pad (DualSense, DualSense Edge or DualShock 4) is
@@ -3999,12 +3975,6 @@ mod tests {
         assert_eq!(parse_dualsense_mode(Some(" Native ")), Mode::Native);
         assert_eq!(parse_dualsense_mode(Some("oops")), Mode::Auto);
 
-        assert!(parse_flag(Some("1")));
-        assert!(parse_flag(Some("1 ")));
-        assert!(parse_flag(Some(" true ")));
-        assert!(!parse_flag(Some("0 ")));
-        assert!(!parse_flag(None));
-
         assert!(parse_wall_mode(Some("wall")));
         assert!(parse_wall_mode(Some("wall ")));
         assert!(parse_wall_mode(Some(" WALL ")));
@@ -4655,7 +4625,7 @@ mod tests {
         //    idempotent, returns false, and never spawns the haptics thread.
         super::super::shutdown();
         super::super::shutdown();
-        assert!(!super::super::stop_playstation_rumble());
+        assert!(!stop_rumble());
         assert!(!super::super::haptics::player_started_for_test());
         assert_eq!(triggers(), Triggers::default());
 
@@ -4694,7 +4664,7 @@ mod tests {
         // Repeated shutdown after disconnect must remain a fast no-op.
         super::super::shutdown();
         super::super::shutdown();
-        assert!(!super::super::stop_playstation_rumble());
+        assert!(!stop_rumble());
 
         // 3. Concurrent disconnect during shutdown while a trigger is active
         //    (e.g. host_gpu_failed + PadReleaseGuard unwinding simultaneously):

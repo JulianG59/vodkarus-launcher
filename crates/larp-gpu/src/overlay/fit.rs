@@ -55,13 +55,18 @@ pub(super) fn corner((width, height): (u32, u32), size: Size, percent: u32, posi
     if scale < 0.5 {
         return None;
     }
+    let w = (size.width * scale).round() as u32;
+    let h = (size.height * scale).round() as u32;
     let x = match position {
         PanelPosition::TopLeft | PanelPosition::BottomLeft => inset,
-        _ => width - inset - (size.width * scale).round() as u32,
+        PanelPosition::TopCenter | PanelPosition::BottomCenter => width.saturating_sub(w) / 2,
+        PanelPosition::TopRight | PanelPosition::BottomRight => width - inset - w,
     };
     let y = match position {
-        PanelPosition::TopLeft | PanelPosition::TopRight => inset,
-        _ => height - inset - (size.height * scale).round() as u32,
+        PanelPosition::TopLeft | PanelPosition::TopRight | PanelPosition::TopCenter => inset,
+        PanelPosition::BottomLeft | PanelPosition::BottomRight | PanelPosition::BottomCenter => {
+            height - inset - h
+        }
     };
     Some(Fit { x, y, scale, most: size.width })
 }
@@ -80,7 +85,13 @@ impl Room {
         match position {
             PanelPosition::TopLeft => self.corner_right = fit.x + width,
             PanelPosition::TopRight => self.corner_left = Some(fit.x),
-            PanelPosition::BottomLeft | PanelPosition::BottomRight => return,
+            PanelPosition::TopCenter => {
+                self.top_bottom = self.top_bottom.max(fit.y + height);
+                return;
+            }
+            PanelPosition::BottomLeft | PanelPosition::BottomRight | PanelPosition::BottomCenter => {
+                return;
+            }
         }
         self.corner_bottom = fit.y + height;
     }
@@ -145,9 +156,9 @@ mod tests {
         });
         let graph = view.size();
         for (output, menu, hud, with_graph, banner) in [
-            ((1920, 1080), (1272, 756), (269, 114), (269, 173), (384, 86)),
-            ((2560, 1440), (1696, 1008), (358, 152), (358, 230), (512, 115)),
-            ((3840, 2160), (2544, 1512), (538, 228), (538, 346), (768, 173)),
+            ((1920, 1080), (1272, 756), (269, 120), (269, 184), (384, 86)),
+            ((2560, 1440), (1696, 1008), (358, 160), (358, 246), (512, 115)),
+            ((3840, 2160), (2544, 1512), (538, 240), (538, 369), (768, 173)),
         ] {
             let pixels = |size: Size, fit: Fit| {
                 ((size.width * fit.scale).round() as u32, (size.height * fit.scale).round() as u32)
@@ -294,6 +305,42 @@ mod tests {
                         assert!(if right { n.x + nw < f.x } else { n.x > f.x + w });
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn center_positions_center_horizontally_and_push_top_notices_below() {
+        use PanelPosition::*;
+        let view = Notice::Warning {
+            headline: "Low memory".into(),
+            detail: "Lower texture quality.".repeat(8),
+            keys: vec![],
+        };
+        for output in [(1280, 720), (1920, 1080), (2560, 1440), (3840, 2160), (3440, 1440), (740, 900)] {
+            let (width, height) = output;
+            let inset = (11.0 * (height as f32 / 720.0)).round() as u32;
+            for percent in [75, 100, 200] {
+                let size = Size::new(280.0, 119.0);
+                let top = corner(output, size, percent, TopCenter).unwrap();
+                let w = (size.width * top.scale).round() as u32;
+                let h = (size.height * top.scale).round() as u32;
+                assert_eq!(top.x, width.saturating_sub(w) / 2);
+                assert_eq!(top.y, inset);
+                let mut room = Room::default();
+                room.reserve(TopCenter, top, w, h);
+                assert_eq!(room.top_bottom, top.y + h);
+                assert_eq!(room.corner_bottom, 0);
+                if let Some(n) = notice(output, room, &view) {
+                    assert!(n.y >= top.y + h, "{output:?} {percent}: {n:?} overlaps {top:?} h={h}");
+                }
+
+                let bottom = corner(output, size, percent, BottomCenter).unwrap();
+                assert_eq!(bottom.x, width.saturating_sub(w) / 2);
+                assert_eq!(height - bottom.y - h, inset);
+                let mut room = Room::default();
+                room.reserve(BottomCenter, bottom, w, h);
+                assert_eq!(notice(output, room, &view), notice(output, Room::default(), &view));
             }
         }
     }

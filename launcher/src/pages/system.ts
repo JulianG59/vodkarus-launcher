@@ -137,12 +137,9 @@ function wireComponentMenus(): void {
 }
 
 function drawRuntimeProgress(): void {
-  if (state.tab === 'Settings') {
-    for (const slot of document.querySelectorAll<HTMLElement>('[data-runtime-percent]')) {
-      const percent = runtimePercent(slot.dataset.runtimePercent!)
-      if (slot.textContent !== percent) slot.textContent = percent
-    }
-    return
+  for (const slot of document.querySelectorAll<HTMLElement>('[data-runtime-percent]')) {
+    const percent = runtimePercent(slot.dataset.runtimePercent!)
+    if (slot.textContent !== percent) slot.textContent = percent
   }
   const verify = el<HTMLButtonElement>('verify-runtimes')
   if (verify) verify.disabled = state.runtimeBusy || !!state.runtimeAuto?.active || state.runtimeLoading || !larpRootDir()
@@ -197,7 +194,7 @@ async function refreshRuntimes(rerender = true): Promise<void> {
   const previousMismatch = state.coreMismatch
   const request = ++state.runtimeRequest
   state.runtimeLoading = true
-  if (rerender && state.tab === 'System') views.renderPane()
+  if (rerender) views.renderPane('System')
   try {
     const next = await invoke<RuntimeStatus>('runtime_status', { larpExe: state.config.paths.larpExe })
     if (request === state.runtimeRequest) {
@@ -212,17 +209,9 @@ async function refreshRuntimes(rerender = true): Promise<void> {
       state.runtimeLoading = false
       if ((firstCheck || previousMismatch !== state.coreMismatch) && state.runtimesChecked) state.runtimeAuto?.changed()
       else state.runtimeAuto?.settled()
-      if (state.tab === 'System') views.renderPane()
-      else if (state.tab === 'Play') {
-        views.updateQuickGraphics()
-        views.updateFactsBar()
-      } else if (state.tab === 'Settings' && (state.settingsTab === 'graphics' ||
-        state.search || state.changedOnly || (state.settingsTab === 'controls' && state.config.launch.dsInput === 'sdl'))) {
-        views.drawSettingsTabContent()
-        views.updateChrome()
-      } else {
-        views.updateChrome()
-      }
+      views.renderPane('System')
+      if (state.settingsTab === 'graphics' || state.search || state.changedOnly ||
+        (state.settingsTab === 'controls' && state.config.launch.dsInput === 'sdl')) views.drawSettingsTabContent()
     }
   }
 }
@@ -230,12 +219,8 @@ async function refreshRuntimes(rerender = true): Promise<void> {
 export function finishRuntimeInstall(): void {
   state.runtimeBusy = false
   state.runtimeProgress = undefined
-  if (state.tab === 'System') views.renderPane()
-  else if (state.tab === 'Play') {
-    views.updateQuickGraphics()
-    views.updateFactsBar()
-  } else if (state.tab === 'Settings') views.refreshSettingsViewPreservingFocus()
-  views.updateChrome()
+  views.renderPane('System')
+  views.refreshSettingsViewPreservingFocus()
   state.runtimeAuto?.settled()
 }
 
@@ -262,7 +247,7 @@ async function installRuntimeIds(ids: string[], trigger?: import('../runtime-aut
           || (id === 'fsr' && state.config.linux?.fsr))) continue
       const title = state.packages.find(pkg => pkg.id === id)?.title ?? id
       state.runtimeProgress = { id, message: t('Installing {0}…', t(title)), bytes: 0, total: null }
-      if (state.tab === 'Settings' && (state.settingsTab === 'graphics' || state.search || state.changedOnly)) {
+      if (state.settingsTab === 'graphics' || state.search || state.changedOnly) {
         views.refreshSettingsViewPreservingFocus()
       } else views.updateChrome()
       drawRuntimeProgress()
@@ -345,7 +330,7 @@ async function refreshPcChecks(coreChanged = false): Promise<void> {
     return
   }
   state.setupLoading = true
-  if (state.tab === 'System') views.renderPane()
+  views.renderPane('System')
   try {
     const revision = state.setupRevision
     const snapshot = JSON.stringify(state.config)
@@ -366,8 +351,7 @@ async function refreshPcChecks(coreChanged = false): Promise<void> {
       state.recheckCore = false
       await refreshPcChecks()
     }
-    if (state.tab === 'System') views.renderPane()
-    else views.updateChrome()
+    views.renderPane('System')
     updateSetupBadge()
   }
 }
@@ -382,7 +366,7 @@ function updateSetupBadge(): void {
 
 async function applySetupFix(id: string): Promise<boolean> {
   state.setupBusy = id
-  if (state.tab === 'System') views.renderPane()
+  views.renderPane('System')
   try {
     if (id === 'preset') {
       const preset = recommendedPreset()
@@ -426,8 +410,6 @@ async function applySetupFix(id: string): Promise<boolean> {
         return false
       }
       state.setupResults[id] = t('Vodkarus now uses its bundled shaders. The old folder was kept.')
-    } else if (id === 'gpu') {
-      await invoke<void>('open_link', { name: 'larpcity-releases' })
     } else if (id === 'driver') {
       await invoke<void>('open_link', { name: 'nvidia-driver' })
     } else {
@@ -442,8 +424,7 @@ async function applySetupFix(id: string): Promise<boolean> {
     state.setupBusy = null
     state.runtimeAuto?.settled()
     // An import button mounted during the PC fix was disabled by the shared lock.
-    if (state.tab === 'Saves') views.renderPane()
-    else if (state.tab !== 'System') views.updateChrome()
+    views.renderPane('Saves')
   }
 }
 
@@ -458,7 +439,7 @@ async function reviewSetupChange(id: string, restore: boolean): Promise<void> {
   const config = JSON.stringify(state.config)
   let preview: SetupPreview
   state.setupBusy = id
-  if (state.tab === 'System') views.renderPane()
+  views.renderPane('System')
   try {
     preview = await invoke<SetupPreview>('pc_setup_preview', { config: state.config, id, restore })
   } catch (error) {
@@ -468,7 +449,7 @@ async function reviewSetupChange(id: string, restore: boolean): Promise<void> {
   } finally {
     state.setupBusy = null
     state.runtimeAuto?.settled()
-    if (state.tab === 'System') views.renderPane()
+    views.renderPane('System')
   }
   if (!await confirmSetupPreview(id, preview)) {
     el(`setup-${restore ? 'restore' : 'review'}-${id}`)?.focus({ preventScroll: true })
@@ -480,7 +461,7 @@ async function reviewSetupChange(id: string, restore: boolean): Promise<void> {
     return
   }
   state.setupBusy = id
-  if (state.tab === 'System') views.renderPane()
+  views.renderPane('System')
   let message: { text: string, error: boolean }
   try {
     if (id === 'dxr') {
@@ -497,7 +478,7 @@ async function reviewSetupChange(id: string, restore: boolean): Promise<void> {
   } finally {
     state.setupBusy = null
     state.runtimeAuto?.settled()
-    if (state.tab === 'System') views.renderPane()
+    views.renderPane('System')
   }
   state.setupResults[id] = message.text
   await refreshPcChecks()
@@ -610,7 +591,7 @@ function renderSetup(): string {
       </div>
       <aside class="side-card">
         <h2>${tx('Need help?')}</h2>
-        <p>${tx('Copy diagnostics and paste them in the Vodkarus community. Personal paths are removed.')}</p>
+        <p>${tx('Copy diagnostics and paste them into a report on GitHub. Personal paths are removed.')}</p>
         <button type="button" class="btn" data-action="copy-diagnostics">${icons.copy}<span>${tx('Copy diagnostics')}</span></button>
         <button type="button" class="btn ghost" data-action="open-logs">${icons.folder}<span>${tx('Open Logs Folder')}</span></button>
       </aside></div>

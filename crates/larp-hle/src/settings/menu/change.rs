@@ -80,6 +80,11 @@ pub(super) fn waits_for_start(s: &State, opt: &Opt, saved: Pick) -> bool {
     matches!(opt.when(s.live), When::Start(_)) && saved != opt.running && value(saved) != value(opt.running)
 }
 
+/// The value in use, whatever the menu shows meanwhile.
+pub(super) fn used(s: &State, opt: &Opt) -> Option<f64> {
+    opt.wanted.map(|i| opt.def.choices[i].value).or_else(|| default_value(s, opt))
+}
+
 pub(super) fn effective(s: &State, opt: &Opt) -> Option<f64> {
     // A shortcut can change the session even if the file was locked.
     if opt.def.target == Target::PerfOverlay && s.menu.shown_index(Item::Option(opt.def.key)).is_none() {
@@ -196,13 +201,26 @@ pub(super) fn edit(s: &mut State, item: Item, action: Action, now: Instant) -> b
         commit(s, item, None);
         return true;
     }
+    if action == Action::Press && s.menu.unconfirmed() == Some(item) {
+        let index = s.menu.pending.take().map(|p| p.index);
+        commit(s, item, index);
+        return true;
+    }
     let Some(index) = steps.next(action, switch) else { return false };
+    if confirmed(item) {
+        // Back at the choice in use there is nothing to confirm.
+        let same = matches!(item, Item::Option(key) if option(s, key)
+            .is_some_and(|o| used(s, o) == Some(o.def.choices[index].value)));
+        s.menu.pending = (!same).then_some(Pending { item, index, due: None });
+        s.menu.status = None;
+        return true;
+    }
     if let Item::Option(key) = item && let Some(o) = option(s, key)
         && previews(o.def)
     {
         ours(o.def, Some(o.def.choices[index].value));
     }
-    s.menu.pending = Some(Pending { item, index, due: now + PAUSE });
+    s.menu.pending = Some(Pending { item, index, due: Some(now + PAUSE) });
     s.menu.status = None;
     true
 }
@@ -438,9 +456,19 @@ fn reset_remaps(s: &mut State) {
     }
 }
 
-/// Saves the step still waiting, if any. False if that failed.
+/// Whether a step waits for Enter. Another upscaler is made anew in the running game, which one
+/// key press too many should not do.
+fn confirmed(item: Item) -> bool {
+    item == Item::Option("upscaler")
+}
+
+/// Saves the step still waiting, if any. False if that failed. One that waits for Enter is
+/// dropped: the player went on without confirming it.
 pub(super) fn flush(s: &mut State) -> bool {
     let Some(p) = s.menu.pending.take() else { return true };
+    if p.due.is_none() {
+        return true;
+    }
     commit(s, p.item, Some(p.index));
     s.menu.status.as_ref().is_none_or(|s| !s.problem)
 }
@@ -462,7 +490,16 @@ fn commit(s: &mut State, item: Item, index: Pick) {
 
 pub(super) fn first_person(s: &mut State) {
     if let Some(i) = s.opts.iter().position(|o| o.def.target == Target::FirstPerson) {
-        change(s, i, Some(usize::from(!crate::firstperson::on())));
+        // The key switches between Off and the view chosen last.
+        let last = s.menu.first_person_view.unwrap_or(1);
+        let to = match s.opts[i].wanted {
+            Some(now) if now != 0 => {
+                s.menu.first_person_view = Some(now);
+                0
+            }
+            _ => last,
+        };
+        change(s, i, Some(to));
     }
 }
 

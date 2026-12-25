@@ -1,10 +1,10 @@
-import { evaluateConfigFit, fitHardware, fitSignature, trimEdits, type ConfigFit } from './budget'
+import { evaluateConfigFit, fitHardware, fitSignature, ranShort, trimEdits, type ConfigFit } from './budget'
 import { icons } from './controls'
 import {
   activeConsoleProfile, applyPreset, clearPresetHistory, consoleProfileEdit,
   graphicsPresets, matchesPreset, presetUndo, type GraphicsPreset,
 } from './graphics-presets'
-import { getLanguage } from './i18n'
+import { getLanguage, t } from './i18n'
 import { tx } from './render'
 import { state } from './state'
 import { views } from './views'
@@ -58,6 +58,12 @@ function number(value: number) {
   return value.toLocaleString(getLanguage(), { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 }
 
+/** The estimate as a range, out of what the game can use. */
+export function fitRange(fit: ConfigFit): string {
+  const uncertainty = fit.observed ? 0.15 : 0.3
+  return t('{0} of {1} GB', number(fit.estimated_gb - uncertainty) + '–' + number(fit.estimated_gb + uncertainty), number(fit.budget_gb))
+}
+
 function reasonText({ key, params }: ConfigFit['reasons'][number]) {
   return tx(key, ...params.map(value => Number.isFinite(Number(value)) ? number(Number(value)) : value))
 }
@@ -77,9 +83,9 @@ export function renderFitBar(fit: ConfigFit, open = false): string {
   const uncertainty = last ? 0.15 : 0.3
   const [low, high] = [fit.estimated_gb - uncertainty, fit.estimated_gb + uncertainty].map(number)
   const range = tx('About {0}-{1} GB of ~{2} GB', low, high, number(fit.budget_gb))
-  const history = last && tx(last.maxPressureLevel <= 1 && last.overTargetSamples * 100 <= last.totalSamples
-    ? 'Last run: {0} GB peak of {1} GB (no memory slowdowns)'
-    : 'Last run: {0} GB peak of {1} GB (memory pressure seen)',
+  const history = last && tx(ranShort(last)
+    ? 'Last run: {0} GB peak of {1} GB (memory pressure seen)'
+    : 'Last run: {0} GB peak of {1} GB (no memory slowdowns)',
     number(last.peakUsedMb / 1024), number(fit.budget_gb))
   const detail = fitValues().texture_detail
   const reasons = fit.verdict === 'fits'

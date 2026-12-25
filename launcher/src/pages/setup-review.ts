@@ -204,6 +204,3 @@ export function renderSetupGuide(check: SetupCheck): string {
     <ol>${guide.steps.map(step => `<li>${tx(step)}</li>`).join('')}</ol>
   </details>`
 }
-
-export const SETUP_GUIDE_KEYS = Object.keys(guides)
-export const SETUP_GUIDE_STRINGS = Object.values(guides).flatMap(guide => [...(guide.intro ? [guide.intro] : []), ...guide.steps])

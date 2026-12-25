@@ -85,7 +85,7 @@ function autoStreamMiB(bytes: number, budget: number, nvidiaWine: boolean, x: bo
   return Math.min(Math.floor(available * 16 / divisor) / 16, cap)
 }
 
-function measure(hw: Hardware | undefined, launch: LaunchOptions, values: Values, linux: boolean, observedBudget: number): ConfigFit {
+function measure(hw: Hardware | undefined, launch: LaunchOptions, values: Values, linux: boolean, observedBudget: number, correction = 0, pressured = false): ConfigFit {
   const arch = hw?.arch ?? 'unknown'
   const total = Math.round((hw?.vramBytes ?? 0) / 2 ** 20)
   const reserve = clamp(Math.floor(total * m.reserve_percent / 100), m.reserve_min, m.reserve_max)
@@ -113,7 +113,7 @@ function measure(hw: Hardware | undefined, launch: LaunchOptions, values: Values
   const delta = out - m.output_pixels / 1e6
   const output = clamp(round(delta * m.output_rate), m.output_min, m.output_max)
   const internal = clamp(round((out * scale * scale - m.internal_pixels / 1e6) * m.internal_rate), m.internal_min, m.internal_max)
-  let base = (x ? m.series_x : m.series_s)[tier] + Math.min(output, 0) + Math.min(internal, 0)
+  let base = (x ? m.series_x : m.series_s)[tier] + Math.min(output, 0) + Math.min(internal, 0) + correction
   if (amd) base += m.amd[tier]
   if (s.textureDetail === '1 level down') base -= m.texture_one[tier]
   if (s.textureDetail === '2 levels down') base -= m.texture_two[tier]
@@ -160,7 +160,7 @@ function measure(hw: Hardware | undefined, launch: LaunchOptions, values: Values
   }
 
   const over = budget > 0 && estimate >= budget + m.over
-  const tight = budget > 0 && estimate + Math.max(Math.floor(budget / m.margin_divisor), m.margin_min) >= budget
+  const tight = budget > 0 && (pressured || estimate + Math.max(Math.floor(budget / m.margin_divisor), m.margin_min) >= budget)
   const flagged_controls: string[] = []
   const reasons: Reason[] = []
   if (tight) {
@@ -185,18 +185,40 @@ function measure(hw: Hardware | undefined, launch: LaunchOptions, values: Values
   }
 }
 
+export function ranShort(o: VramObserved): boolean {
+  return o.maxPressureLevel > 1 || o.overTargetSamples * 100 > o.totalSamples
+}
+
+// How far the last run's median use exceeded the model for that run's own settings, in MiB.
+// Never lower the estimate: a full card or a short run reports less than the game wants.
+function observedCorrection(hw: Hardware | undefined, o: VramObserved | undefined, linux: boolean) {
+  if (!o?.medianUsedMb) return 0
+  const launch = {
+    console: o.console, resolution: o.resolution, dlssPreset: o.dlssPreset, dlssInt8: o.dlssInt8,
+    streamBudget: o.streamBudget, cardBudget: o.cardBudget, keptMipsMb: o.keptMipsMb,
+  } as LaunchOptions
+  const values: Values = {
+    upscaler: o.upscaler, upscaler_mode: o.upscalerMode, scaling_mode: o.scalingMode,
+    ray_reconstruction: o.rayReconstruction, frame_generation: o.frameGeneration, frame_generator: o.frameGenerator,
+    texture_detail: o.textureDetail, frame_warp: o.frameWarp, neural_rendering: o.neuralRendering,
+    neural_rendering_scale: o.neuralRenderingScale, neural_rendering_passes: o.neuralRenderingPasses ?? '1x',
+    bvh_quality: o.bvhQuality, vehicle_max_texture_quality: o.vehicleMaxTextureQuality,
+  }
+  return Math.max(0, o.medianUsedMb - round(measure(hw, launch, values, linux, o.medianBudgetMb).estimated_gb * 1024))
+}
+
 export function evaluateConfigFit(hw: Hardware | undefined, config: Config, settings: Values, last?: VramObserved): ConfigFit {
   const launch = { ...config.launch }
   const values: Values = { ...settings, ...config.linux?.pins }
   const observed = last?.schema === 1 && last.windows >= 3 && last.gpu && last.gpu === hw?.gpu
     && last.driverVersion && last.driverVersion === hw.driverVersion ? last : undefined
-  const measureCurrent = () => measure(hw, launch, values, !!config.linux, observed?.medianBudgetMb ?? 0)
-  const fit = measureCurrent()
-  if (observed && Object.entries(signatureFields(hw, launch, values)).every(([key, value]) => {
-    if (key === 'neuralRenderingPasses') return (observed.neuralRenderingPasses ?? '1x') === value
-    if (key === 'rrPreset') return (observed.rrPreset ?? 'auto') === value
-    return observed[key as keyof VramObserved] === value
-  })) fit.observed = observed
+  const correction = observedCorrection(hw, observed, !!config.linux)
+  const measureCurrent = (pressured = false) =>
+    measure(hw, launch, values, !!config.linux, observed?.medianBudgetMb ?? 0, correction, pressured)
+  const same = observed && Object.entries(signatureFields(hw, launch, values)).every(([key, value]) =>
+    (key === 'neuralRenderingPasses' ? observed.neuralRenderingPasses ?? '1x' : key === 'rrPreset' ? observed.rrPreset ?? 'auto' : observed[key as keyof VramObserved]) === value)
+  const fit = measureCurrent(same && ranShort(observed))
+  if (same) fit.observed = observed
   let current = fit
   for (const [key, value] of trims) {
     if (current.verdict === 'fits') break

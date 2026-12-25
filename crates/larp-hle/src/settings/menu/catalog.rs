@@ -181,7 +181,7 @@ const BINDINGS: &[Group] = &[
         bind("QuickThrow"), bind("SwitchShoulder"), bind("Focus"),
     ]),
     group("Vehicles", &[
-        bind("Y"), bind("Handbrake"), bind("Horn"), bind("Headlights"), bind("VehicleAim"),
+        bind("Y"), bind("Handbrake"), bind("Horn"), bind("Nitro"), bind("Headlights"), bind("VehicleAim"),
     ]),
     group("Aircraft", &[
         bind("AircraftYawLeft"), bind("AircraftYawRight"), bind("AircraftPitchForward"),
@@ -441,6 +441,9 @@ options! {
         "anisotropic_filtering" => row("16x anisotropic filtering",
             "Keeps roads, floors and walls sharp when seen at a low angle. Off uses the game's own, lower levels. Applies \
              after a restart, which prepares some shaders again."),
+        "shadow_smoothing" => row("Smooth lamp shadows",
+            "Softens the grainy edges of ray-traced lamp shadows. Only works with Ray-traced local shadows on Medium or \
+             higher. Costs some FPS. Applies after a restart."),
         "full_reflections" => row("Full-detail reflections",
             "Reflections in water and glass look sharper. Costs some FPS. Applies after a restart."),
         "draw_scale" => row("Draw distance",
@@ -500,7 +503,7 @@ options! {
         "resolution" => row("Resolution",
             "The game sets this once when it starts. Change it in the launcher before you play."),
         "frame_rate" => row("Frame rate limit",
-            "A steady lower limit can feel smoother than a higher frame rate that jumps around."),
+            "The default is 60 FPS. A steady lower limit can feel smoother than a higher frame rate that jumps around."),
     }
     BRIGHTNESS("Brightness and HDR") {
         "gamma" => row("Gamma", "Higher values look darker.").slider().when(|v| v("hdr") == 0.0),
@@ -516,7 +519,7 @@ options! {
     }
     CAMERA("Camera") {
         "first_person" => row("First-person view",
-            "Shows your character's view on foot and in vehicles. \
+            "Shows your character's view everywhere, or only while you are in a vehicle. \
              Requires game version 1.0.2.1."),
         "first_person_fov" => row("First-person field of view",
             "How wide the view is, measured horizontally at 16:9. Zoom still works.")
@@ -532,7 +535,7 @@ options! {
         "panel_key" => row("Performance overlay key",
             "Cycle the performance overlay between Off, Simple and Full. Choose Off to disable the shortcut."),
         "panel_position" => row("Performance overlay position",
-            "Choose which corner of the screen shows the performance overlay."),
+            "Choose where on the screen to show the performance overlay."),
         "menu_scale" => row("Settings menu size",
             "Resize the settings menu and its text. The menu stays centered.").slider(),
         "overlay_opacity" => row("Overlay opacity",
@@ -689,7 +692,7 @@ options! {
         "vrs_enabled" => row("Variable-rate shading",
             "Lets the GPU shade different parts of the picture at different levels of detail."),
         "async_compute_enabled" => row("Asynchronous compute",
-            "Lets the game send calculations to a separate GPU queue."),
+            "Lets the game send calculations to a separate GPU queue. Requires 5 rendering threads. The launcher's Auto setting usually selects 6 to 8."),
         "transfer_queues_enabled" => row("Transfer queues", "Lets the game use separate queues for data transfers."),
         "desired_fps" => row("Desired frame rate",
             "No part of the game is known to read this second frame rate setting."),
@@ -725,6 +728,10 @@ pub(super) fn choice(key: &str, text: &'static str) -> Cow<'static, str> {
         ("panel_position", "top-right") => "Top right",
         ("panel_position", "bottom-left") => "Bottom left",
         ("panel_position", "bottom-right") => "Bottom right",
+        ("panel_position", "top-center") => "Top center",
+        ("panel_position", "bottom-center") => "Bottom center",
+        ("first_person", "on") => "Everywhere",
+        ("first_person", "vehicles") => "In vehicles",
         ("upscaler", "off") => "TAAU",
         ("upscaler_sharpening", "1") => "1.0",
         ("texture_detail", "1 level down") => "Half",

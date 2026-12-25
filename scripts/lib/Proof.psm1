@@ -101,7 +101,7 @@ def report_path(name, protected, kind):
 
 TOOLS = {"vodkarus.exe", "vodkarus-launcher.exe"}
 STATIC = set("""LICENSE README.md CHANGELOG.md linux/README.md linux/run.sh linux/setup.sh
-linux/common.sh scripts/get-runtimes.ps1 licenses/Archivo-OFL.txt licenses/D3D12MA-LICENSE.txt
+linux/common.sh scripts/get-runtimes.ps1 licenses/Outfit-OFL.txt licenses/D3D12MA-LICENSE.txt
 licenses/D3D12MA-NOTICES.txt licenses/NIS-LICENSE.txt licenses/VI-Ultrawide-CREDITS.txt""".split())
 SHADER = re.compile(r"shader-replace/[0-9a-f]{16}\.(?:compute|pixel|vertex|mesh)"
                     r"\.(?:dxil|views|interface|cbvs|srvs|tsrvs|tuavs)")

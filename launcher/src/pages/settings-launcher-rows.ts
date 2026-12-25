@@ -3,11 +3,13 @@ import { invoke } from '@tauri-apps/api/core'
 import { confirmAction } from '../confirm'
 import { flashSaved, setNotice } from '../feedback'
 import { t } from '../i18n'
+import { fixedPages, playPageOn } from '../long-page'
 import { saveConfig } from '../persistence'
 import { el, isBusyProcess, tx } from '../render'
 import { state } from '../state'
 import { renderSwitch } from '../ui'
 import { views } from '../views'
+import { keepNews } from '../whats-new'
 
 let savingWindowState: boolean | undefined
 let editingShortcut = false
@@ -17,6 +19,27 @@ export function renderLauncherRows(): string {
   const checked = savingWindowState ?? state.config.rememberWindowState ?? true
   const disabled = editingShortcut ? ' disabled' : ''
   return `
+    <div class="setting-row" data-row-key="longPage">
+      <div class="setting-info">
+        <label class="setting-label" for="launcher-longPage">${tx('One long page')}</label>
+        <p class="setting-desc">${tx('Scroll from one page to the next. Turn off for separate pages.')}</p>
+      </div>
+      <div class="setting-control-cell">${renderSwitch('launcher', 'longPage', 'One long page', !fixedPages())}</div>
+    </div>
+    <div class="setting-row" data-row-key="playPage">
+      <div class="setting-info">
+        <label class="setting-label" for="launcher-playPage">${tx('Play page')}</label>
+        <p class="setting-desc">${tx('Turn off to hide it. The Play button stays in the bar at the bottom of the other pages.')}</p>
+      </div>
+      <div class="setting-control-cell">${renderSwitch('launcher', 'playPage', 'Play page', playPageOn())}</div>
+    </div>
+    <div class="setting-row" data-row-key="clearNews">
+      <div class="setting-info">
+        <label class="setting-label" for="launcher-clearNews">${tx('Clear New and Updated tags on exit')}</label>
+        <p class="setting-desc">${tx('New and Updated mark options that an update added or changed. Search for either word to list them. Turn off to keep the marks.')}</p>
+      </div>
+      <div class="setting-control-cell">${renderSwitch('launcher', 'clearNews', 'Clear New and Updated tags on exit', !keepNews())}</div>
+    </div>
     <div class="setting-row" data-row-key="rememberWindowState">
       <div class="setting-info">
         <label class="setting-label" for="launcher-rememberWindowState">${tx('Remember window size and maximized state')}</label>

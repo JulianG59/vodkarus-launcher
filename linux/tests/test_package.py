@@ -21,7 +21,7 @@ SHADERS = (
 )
 FILES = (
     "LICENSE", "CHANGELOG.md", "README.md", "vodkarus.exe",
-    "licenses/Archivo-OFL.txt",
+    "licenses/Outfit-OFL.txt",
     "licenses/D3D12MA-LICENSE.txt", "licenses/D3D12MA-NOTICES.txt",
     "licenses/NIS-LICENSE.txt", "licenses/VI-Ultrawide-CREDITS.txt", "linux/README.md",
     "linux/common.sh", "linux/run.sh", "linux/setup.sh", *SHADERS,
@@ -59,16 +59,16 @@ class PackageTests(unittest.TestCase):
             self.assertNotIn("Traceback", result.stderr)
         return result
 
-    def launcher_args(self):
+    def launcher_args(self, version="1.2.3"):
         path = self.base / "native launcher"
         commit = "a" * 40
         build = commit[:12] + "-20260101000000"
         marker = f"VODKA-BUILD-ID:{build};".encode()
         (self.portable / "vodkarus.exe").write_bytes(marker)
         header = b"\x7fELF\x02\x01\x01".ljust(16, b"\0") + b"\x03\x00\x3e\x00"
-        source = f"VODKA-SOURCE:{commit}:1.2.3;".encode()
+        source = f"VODKA-SOURCE:{commit}:{version};".encode()
         path.write_bytes(header.ljust(64, b"\0") + marker + b"\r\n\0" + source)
-        return ["--native", path, "--commit", commit, "--version", "1.2.3",
+        return ["--native", path, "--commit", commit, "--version", version,
                 "--build-id", build, "--sha256", hashlib.sha256(path.read_bytes()).hexdigest()]
 
     def test_tauri_is_the_only_entry_and_is_byte_exact(self):
@@ -79,6 +79,12 @@ class PackageTests(unittest.TestCase):
             self.assertEqual(archive.extractfile(item).read(), self.launcher.read_bytes())
             self.assertEqual([n for n in archive.getnames() if "launcher" in n], [item.name])
             self.assertNotIn("vodka/vodkarus-launcher.exe", archive.getnames())
+
+    def test_betas_and_release_candidates_are_packaged_like_a_release(self):
+        for version in ("1.2.3-beta.1", "1.2.3-rc.12"):
+            self.package(args=self.launcher_args(version))
+        for version in ("1.2.3-alpha.1", "1.2.3-beta", "1.2.3-beta.1x", "1.2"):
+            self.package(args=self.launcher_args(version), success=False)
 
     def test_missing_launcher_arguments_preserve_previous_archive(self):
         self.output.write_bytes(b"previous")
@@ -171,7 +177,7 @@ class PackageTests(unittest.TestCase):
 
     def test_incomplete_input_preserves_previous_release(self):
         self.output.write_bytes(b"previous")
-        for path in (self.portable / SHADERS[1], self.portable / "licenses/Archivo-OFL.txt",
+        for path in (self.portable / SHADERS[1], self.portable / "licenses/Outfit-OFL.txt",
                      self.portable / "vodkarus.exe", self.launcher):
             with self.subTest(path=path):
                 data = path.read_bytes()

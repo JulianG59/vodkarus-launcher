@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::UI::WindowsAndMessaging as wm;
 
-use super::{A, B, DOWN, KeyState, LEFT_SHOULDER, PadState, RIGHT_SHOULDER, UP, X};
+use super::{A, B, DOWN, LEFT_SHOULDER, PadState, RIGHT_SHOULDER, UP, X};
 
 /// What the mouse is for now.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -174,13 +174,10 @@ pub(crate) fn on_pad_activity() {
     *lock(&DRAG) = None;
 }
 
-/// A newly pressed key takes navigation back from the mouse. Check the UI
-/// only on a keyboard edge, never for a held key or a bound mouse button.
-pub(super) fn on_keys(keys: &[KeyState], previous: &[KeyState], mode: impl FnOnce() -> UiMode) {
-    let pressed = keys.iter().any(|key| {
-        !matches!(key.virtual_key, 1..=6) && !previous.iter().any(|old| old.virtual_key == key.virtual_key)
-    });
-    if pressed && mode() != UiMode::None {
+/// A new direction from the keys (`PadState::directions`) takes the map from
+/// the mouse. A key that only presses a button acts where the mouse points.
+pub(super) fn on_keys(directions: u32, before: u32) {
+    if directions & !before != 0 {
         on_pad_activity();
     }
 }
@@ -684,9 +681,8 @@ mod tests {
     static CURSOR_TEST: Mutex<()> = Mutex::new(());
 
     #[test]
-    fn keyboard_recovers_map_cursor_only_on_a_new_press() {
+    fn keyboard_recovers_map_cursor_only_on_a_new_direction() {
         let _guard = lock(&CURSOR_TEST);
-        let key = |virtual_key| KeyState { virtual_key, ..Default::default() };
         let move_mouse = || {
             for x in [100, 110] {
                 window_message(UiMode::Map, std::ptr::null_mut(), wm::WM_MOUSEMOVE, 0, x);
@@ -695,31 +691,16 @@ mod tests {
         };
         move_mouse();
         ZOOM_WHEEL.store(120, Ordering::Relaxed);
-        let down = key(0x28);
-        on_keys(&[down], &[], || UiMode::Map);
+        on_keys(DOWN, 0);
         assert!(!map_cursor_active());
         assert_eq!(take_zoom_wheel(), 0);
 
         move_mouse();
-        on_keys(&[down], &[down], || UiMode::Map);
+        on_keys(DOWN, DOWN);
         assert!(map_cursor_active());
-        on_keys(&[down, key(b'W')], &[down], || UiMode::Map);
+        on_keys(DOWN | UP, DOWN);
         assert!(!map_cursor_active());
         cancel();
-    }
-
-    #[test]
-    fn mouse_buttons_and_f10_navigation_leave_map_input_alone() {
-        let _guard = lock(&CURSOR_TEST);
-        let key = |virtual_key| KeyState { virtual_key, ..Default::default() };
-        set_map_cursor_active(true);
-        on_keys(&[1, 2, 4, 5, 6].map(key), &[], || UiMode::Map);
-        assert!(map_cursor_active());
-        // The world and the F10 overlay both report UiMode::None.
-        on_keys(&[key(0x28)], &[], || UiMode::None);
-        assert!(map_cursor_active());
-        on_keys(&[key(1), key(0x28)], &[], || UiMode::Menu);
-        assert!(!map_cursor_active());
     }
 
     #[test]

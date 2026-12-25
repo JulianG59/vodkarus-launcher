@@ -31,6 +31,7 @@ function fixture(missing = ['streamline']) {
     values: { frame_generation: '2x' }, pendingSettingWrites: {}, configQueue: Promise.resolve(), savingCount: 0,
     structuredClone, updateSyncPill() {}, pathsReady: () => true, flushPendingWrites: async () => {}, telemetry: {},
     updateChrome() { s.progress.push(s.runtimeProgress?.id) },
+    renderPane() { s.updateChrome() }, drawSettingsTabContent() {}, refreshSettingsViewPreservingFocus() {},
     drawRuntimeProgress() {}, updateQuickGraphics() {}, updateFactsBar() {},
     t: (key, value) => key.replace('{0}', value),
     setNotice(text, error) {

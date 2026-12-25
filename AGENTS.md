@@ -24,7 +24,7 @@ Make the problem reproducible and keep the change easy to review. For a local ch
 ```text
 python -I -B scripts/virage/compare-virage-runs.py A B --review review.json --json-out comparison.json
 .\scripts\release-check.ps1 -Dist dist -Evidence release-input.json -JsonOut release.json
-.\scripts\stage-playtest.ps1 -Package dist\vodka-win64.zip -JsonOut playtest.json
+.\scripts\stage-playtest.ps1 -Package dist\vodka-continued-win64.zip -JsonOut playtest.json
 ```
 
 ## Pull requests

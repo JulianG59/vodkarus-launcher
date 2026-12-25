@@ -4,7 +4,7 @@ import type { GameDisplay } from './types'
 import { views } from './views'
 import { invoke } from '@tauri-apps/api/core'
 
-type GameDisplays = { displays: GameDisplay[]; width: number | null; height: number | null }
+type GameDisplays = { displays: GameDisplay[]; width: number | null; height: number | null; fixed: [number, number] | null }
 
 let request = 0
 
@@ -34,20 +34,21 @@ function gameDisplayOptions(): [string, string][] {
   return options
 }
 
-/** Lists the displays again and takes the size of the one the game opens on for Auto resolution. */
+/** Lists the displays again and takes the size of the one the game opens on, or the one uw-options.ini sets, for Auto resolution. */
 async function refreshDisplays(): Promise<void> {
   if (state.config.linux) return
   const current = ++request
   const { launch, paths } = state.config
-  const found = await invoke<GameDisplays>('game_displays', { choice: launch.gameDisplay, dataDir: paths.dataDir })
+  const found = await invoke<GameDisplays>('game_displays', { choice: launch.gameDisplay, dataDir: paths.dataDir, larpExe: paths.larpExe })
     .catch(() => undefined)
   if (!found || current !== request) return
-  const shown = () => JSON.stringify([state.displays, state.hardware?.displayWidth, state.hardware?.displayHeight])
+  const shown = () => JSON.stringify([state.displays, state.hardware?.displayWidth, state.hardware?.displayHeight, state.hardware?.fixedSize])
   const before = shown()
   state.displays = found.displays
   if (state.hardware) {
     state.hardware.displayWidth = found.width ?? undefined
     state.hardware.displayHeight = found.height ?? undefined
+    state.hardware.fixedSize = found.fixed ?? undefined
   }
   if (shown() !== before && !state.hardwarePending) views.refreshSettingsViewPreservingFocus()
 }

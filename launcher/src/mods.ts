@@ -11,6 +11,8 @@ type Vise = {
   enabled: boolean; canToggle: boolean; pluginsDir: string; scriptsDir: string
   watch: boolean; plugins: ModFile[]; scripts: ModFile[]
 }
+/** Quit Game in the pause menu, an optional download. */
+export type QuitGame = { installed: boolean; enabled: boolean; ownVise: boolean }
 export interface ModList {
   profiles?: ModProfiles | null
   folders: { path: string; exists: boolean; default: boolean; fromEnv: boolean }[]
@@ -18,6 +20,8 @@ export interface ModList {
   noMods: boolean
   warnings: string[]
   vise: Vise | null
+  /** Missing on Linux. */
+  quitGame?: QuitGame | null
   updates: Record<string, ModSource | null>
 }
 

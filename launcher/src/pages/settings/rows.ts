@@ -14,6 +14,7 @@ import { state } from '../../state'
 import { esc } from '../../ui'
 import { renderKeybindsTab } from '../keybinds'
 import { renderRemapNote, renderRemapRow } from '../remap'
+import { renderQuitGameRow } from '../quit-game'
 import { renderLauncherRows } from '../settings-launcher-rows'
 import { renderPresetRow, consoleField, renderConsoleProfileControl } from './presets'
 import type { Section } from './sections'
@@ -101,7 +102,7 @@ function fields(keys: string[], filtering = false): string {
     if (key === 'gpuCrashAuto' && state.boot?.platform?.profile === false) return ''
     if (!filtering) {
       if (hdrSliderFields.includes(key) && settingValue('hdr') !== 'on') return ''
-      if (key === 'panel_scale' && ['default', 'off'].includes(settingValue('perf_overlay'))) return ''
+      if ((key === 'panel_scale' || key === 'panel_position') && ['default', 'off'].includes(settingValue('perf_overlay'))) return ''
       if (key === 'useMfgUnlocker' && !unlockerRelevant()) return ''
     }
     if (key.startsWith('pad:')) {
@@ -111,6 +112,7 @@ function fields(keys: string[], filtering = false): string {
     switch (key) {
       case 'preset': return renderPresetRow()
       case 'console': return renderLaunchFieldRow(consoleField, renderConsoleProfileControl())
+      case 'quitGame': return renderQuitGameRow()
       case 'experimental': return renderSubviewLink('experimental')
       case 'buttons': return renderSubviewLink('buttons')
       case 'shaderReplace': return renderPathSettingRow('shaderReplace')

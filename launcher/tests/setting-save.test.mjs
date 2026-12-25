@@ -73,7 +73,7 @@ test('the camera hint advertises F7 only while it switches views', () => {
   const app = launcher(undefined, {})
   Object.assign(app, {
     config: { launch: {} }, icons: {}, tx: String, esc: String, percentageKeys,
-    displayChoice: app.settingValue, isTitleModified: () => false, renderSwitch: () => '',
+    displayChoice: app.settingValue, isTitleModified: () => false, renderSegmentedHtml: () => '',
   })
   const render = () => app.renderTitleSettingRow({ key: 'first_person', label: 'First-person view' })
   assert.match(render(), /F7/)
@@ -131,7 +131,7 @@ function detecting(tab, saved) {
   Object.assign(app, {
     tab, probe, config: { paths: { dataDir: 'A' }, launch: {} }, savingCount: 0,
     invoke(command) { assert.equal(command, 'hardware_info'); return probe.promise },
-    refreshDisplays: async () => {}, updateChrome() {}, updateFactsBar() {}, el() {},
+    refreshDisplays: async () => {}, updateChrome() {}, updateFactsBar() {}, renderPane() {}, el() {},
     updateQuickGraphics() { app.drawSettingsTabContent() },
     drawSettingsTabContent() { app.html = app.renderTitleSettingRow(app.definitions.get('frame_generator')) + app.renderTitleSettingRow(app.definitions.get('frame_generation')) },
     renderSegmentedHtml(_kind, key, _current, _options, disabled) {
@@ -582,7 +582,7 @@ test('the FPS cap control offers exactly the runtime frame_rate choices, 120 inc
   const rust = readFileSync(new URL('../../crates/larp-game/src/settings.rs', import.meta.url), 'utf8')
   const block = rust.slice(rust.indexOf('key: "frame_rate"'))
   const choices = [...block.slice(0, block.indexOf('when:')).matchAll(/c\("(\d+)", \d+\.0\)/g)].map(match => match[1])
-  assert.deepEqual(choices, ['20', '30', '40', '60', '120'])
+  assert.deepEqual(choices, ['20', '25', '30', '40', '60', '120'])
   assert.deepEqual(segmentedTitleControls.frame_rate.map(option => option.value), ['default', ...choices])
   assert.deepEqual(segmentedTitleControls.frame_rate.slice(1).map(option => option.label), choices)
 })

@@ -810,16 +810,44 @@ struct TransientBuffer {
     _bytes: CountedBytes,
 }
 
-type TransientPools<T> = [TransientSpares<T>; 3];
-static TRANSIENT_POOLS: Mutex<TransientPools<TransientBuffer>> = Mutex::new([const { TransientSpares::new() }; 3]);
+struct TransientPools<T> {
+    spares: Mutex<[TransientSpares<T>; 3]>,
+    drains: AtomicU64,
+}
 
-fn drain_transients<T>(pools: &Mutex<TransientPools<T>>, limit: u64, mut release: impl FnMut(Vec<(u64, T)>, u64)) {
+impl<T> TransientPools<T> {
+    const fn new() -> Self {
+        Self { spares: Mutex::new([const { TransientSpares::new() }; 3]), drains: AtomicU64::new(0) }
+    }
+
+    fn put(&self, kind: TransientKind, cap: u64, buffer: T, sample: impl FnOnce() -> u64) -> Option<T> {
+        // Sampling can itself drain the pools. Keep it outside the lock, but
+        // never refill a drained pool from a decision made before the drain.
+        let before = self.drains.load(Ordering::Acquire);
+        let limit = sample();
+        if limit == 0 {
+            return Some(buffer);
+        }
+        let mut spares = self.spares.lock().unwrap_or_else(|e| e.into_inner());
+        if self.drains.load(Ordering::Relaxed) != before {
+            return Some(buffer);
+        }
+        spares[kind as usize].put(cap, buffer, limit)
+    }
+}
+
+static TRANSIENT_POOLS: TransientPools<TransientBuffer> = TransientPools::new();
+
+fn drain_transients<T>(pools: &TransientPools<T>, limit: u64, mut release: impl FnMut(Vec<(u64, T)>, u64)) {
     if limit != 0 {
         return;
     }
     let drained = {
-        let mut pools = pools.lock().unwrap_or_else(|e| e.into_inner());
-        std::mem::replace(&mut *pools, [const { TransientSpares::new() }; 3])
+        let mut spares = pools.spares.lock().unwrap_or_else(|e| e.into_inner());
+        // Even an empty pool may have a return in progress. Writers hold the lock.
+        let next = pools.drains.load(Ordering::Relaxed).wrapping_add(1);
+        pools.drains.store(next, Ordering::Release);
+        std::mem::replace(&mut *spares, [const { TransientSpares::new() }; 3])
     };
     // Each kind has its own capacity limit. Offer them separately so
     // a combined drain above the queue limit needn't all fall back.
@@ -851,10 +879,13 @@ struct TransientUav {
 impl TransientUav {
     fn take(kind: TransientKind, size: u64) -> Option<Self> {
         let need = size.max(256).checked_next_multiple_of(256)?;
+        // A concurrent drain can leave this limit stale. Taking a buffer
+        // cannot refill the pool. Before caching it, put samples again
+        // and checks for drains since that sample began.
         let limit = trim_transients();
         let poolable = need <= limit.min(32 << 20);
         if poolable {
-            let mut pools = TRANSIENT_POOLS.lock().unwrap_or_else(|e| e.into_inner());
+            let mut pools = TRANSIENT_POOLS.spares.lock().unwrap_or_else(|e| e.into_inner());
             if let Some((cap, buffer)) = pools[kind as usize].take(need) {
                 return Some(Self { kind, cap, buffer: Some(buffer) });
             }
@@ -894,12 +925,10 @@ impl TransientUav {
 impl Drop for TransientUav {
     fn drop(&mut self) {
         let Some(buffer) = self.buffer.take() else { return };
-        let limit = if self.cap == 0 { 0 } else { trim_transients() };
-        let excess = if limit == 0 {
+        let excess = if self.cap == 0 {
             Some(buffer)
         } else {
-            TRANSIENT_POOLS.lock().unwrap_or_else(|e| e.into_inner())[self.kind as usize]
-                .put(self.cap, buffer, limit)
+            TRANSIENT_POOLS.put(self.kind, self.cap, buffer, trim_transients)
         };
         if let Some(buffer) = excess {
             // One-shot buffers have no pool cap. Charge their actual
@@ -9804,31 +9833,61 @@ mod prebuilt_tests {
         f.used = f.target() - f.reserve() - 1;
         let limit = transient_limit(true, 0, Some(f));
         assert_eq!(limit, 16 << 20);
-        let pools = Mutex::new([const { TransientSpares::new() }; 3]);
-        for pool in pools.lock().unwrap().iter_mut() {
+        let pools = TransientPools::new();
+        for pool in pools.spares.lock().unwrap().iter_mut() {
             assert_eq!(pool.put(limit, (), limit), None);
         }
         drain_transients(&pools, limit, |_, _| panic!("released below pressure threshold"));
-        assert!(pools.lock().unwrap().iter().all(|p| p.bytes == limit));
+        assert!(pools.spares.lock().unwrap().iter().all(|p| p.bytes == limit));
         assert_eq!(transient_limit(false, 1, None), 0);
         f.used += 1;
         let near = transient_limit(true, 0, Some(f));
         assert_eq!(near, 0);
         let mut batches = 0;
         drain_transients(&pools, near, |buffers, bytes| {
-            assert!(pools.try_lock().unwrap().iter().all(|p| p.buffers.is_empty()));
+            assert!(pools.spares.try_lock().unwrap().iter().all(|p| p.buffers.is_empty()));
             assert_eq!(buffers, [(limit, ())]);
             assert_eq!(bytes, limit);
             batches += 1;
         });
         assert_eq!(batches, 3);
-        for pool in pools.lock().unwrap().iter_mut() {
+        for pool in pools.spares.lock().unwrap().iter_mut() {
             assert!(pool.buffers.is_empty());
             assert_eq!(pool.bytes, 0);
             assert_eq!(pool.put(64 << 10, (), near), Some(()));
         }
         f.used = f.budget;
         assert_eq!(transient_limit(false, 0, Some(f)), 0);
+    }
+
+    #[test]
+    fn a_late_return_cannot_refill_the_pool_after_a_pressure_drain() {
+        let pools = TransientPools::new();
+        let cap = 1 << 20;
+        for kind in [TransientKind::Scratch, TransientKind::Decoded, TransientKind::Instances] {
+            // Pause between sampling a healthy limit and locking the pool.
+            // Even with no spare to release, pressure invalidates that sample.
+            let excess = pools.put(kind, cap, 1, || {
+                assert!(pools.spares.try_lock().is_ok());
+                let limit = transient_limit(true, 0, None);
+                drain_transients(&pools, 0, |_, _| panic!("empty pool"));
+                limit
+            });
+            assert_eq!(excess, Some(1));
+            assert!(pools.spares.lock().unwrap().iter().all(|p| p.bytes == 0));
+
+            // A fresh decision after recovery may cache the next return.
+            assert_eq!(pools.put(kind, cap, 2, || cap), None);
+            let excess = pools.put(kind, cap, 3, || {
+                drain_transients(&pools, 0, |buffers, bytes| {
+                    assert!(pools.spares.try_lock().is_ok());
+                    assert_eq!(buffers, [(cap, 2)]);
+                    assert_eq!(bytes, cap);
+                });
+                2 * cap
+            });
+            assert_eq!(excess, Some(3));
+        }
     }
 
     #[test]

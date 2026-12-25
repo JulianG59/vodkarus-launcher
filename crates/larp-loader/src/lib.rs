@@ -26,6 +26,7 @@ mod console_insn;
 mod crash;
 mod frame_batch_take;
 mod parachute_guard;
+mod kind_lookup_guard;
 mod script_guard;
 mod script_report;
 mod detour;
@@ -50,6 +51,7 @@ pub use crash::{
 };
 pub use frame_batch_take::enable_frame_batch_take;
 pub use parachute_guard::enable_parachute_guard;
+pub use kind_lookup_guard::enable_kind_lookup_guard;
 pub use script_guard::{enable_script_guard, script_guard_notice};
 pub use script_report::report_script_faults;
 pub use after::call_after;

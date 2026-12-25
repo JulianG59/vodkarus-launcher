@@ -3200,7 +3200,7 @@ mod placed_view_tests {
     #[test]
     fn heap_offsets_and_old_two_kib_aliases_use_independent_stripes() {
         let base = 0x1234_0000;
-        let coarse = crate::perf_flags::default_on_flag(std::env::var("LARP_DESCRIPTOR_COARSE_STRIPES").ok().as_deref());
+        let coarse = !larp_core::switch::is_off(std::env::var("LARP_DESCRIPTOR_COARSE_STRIPES").ok().as_deref());
         assert_eq!(stripe_shift(), if coarse { 3 } else { 0 });
         for i in 1..8 {
             assert_eq!(std::ptr::eq(stripe(base), stripe(base + i * 32)), coarse);

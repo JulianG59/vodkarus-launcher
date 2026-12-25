@@ -39,7 +39,7 @@ pub fn definitions() -> Vec<Definition> {
             label: def.label,
             description: def.about,
             choices: def.choices.iter().map(|choice| choice.text).collect(),
-            default_detail: def.target.layer_default(),
+            default_detail: def.layer_default(),
             advanced: def.page == Page::Untested,
             launch_only: def.at_launch(),
             in_profiles: def.in_profiles(),
@@ -547,6 +547,47 @@ mod tests {
             ("first_person_key".into(), "off".into()),
         ]);
         assert_eq!(parse(&rewrite("", &values).unwrap()), values);
+    }
+
+    #[test]
+    fn overlay_position_and_opacity_round_trip_in_picture_settings() {
+        let defs = definitions();
+        let position = defs.iter().find(|d| d.key == "panel_position").unwrap();
+        assert_eq!(position.default_detail, Some("top-left"));
+        assert_eq!(position.choices, ["top-left", "top-right", "bottom-left", "bottom-right", "top-center", "bottom-center"]);
+        assert!(!position.advanced && !position.launch_only);
+        let opacity = defs.iter().find(|d| d.key == "overlay_opacity").unwrap();
+        assert_eq!(opacity.default_detail, Some("80%"));
+        assert_eq!(opacity.choices, (40..=100).step_by(5).map(|n| format!("{n}%")).collect::<Vec<_>>());
+        assert!(!opacity.advanced && !opacity.launch_only);
+
+        let edit = |key: &str, value: &str| Values::from([(key.into(), value.into())]);
+        let position_saved = rewrite("", &edit("panel_position", "bottom-right")).unwrap();
+        assert!(position_saved.starts_with("[picture]"));
+        assert_eq!(parse(&position_saved)["panel_position"], "bottom-right");
+        let opacity_saved = rewrite(&position_saved, &edit("overlay_opacity", "65%")).unwrap();
+        assert_eq!(parse(&opacity_saved)["overlay_opacity"], "65%");
+        assert_eq!(parse(&rewrite(&opacity_saved, &edit("overlay_opacity", DEFAULT)).unwrap())["panel_position"], "bottom-right");
+        assert!(rewrite("", &edit("panel_position", "middle")).is_err());
+        assert!(rewrite("", &edit("overlay_opacity", "42%")).is_err());
+
+        // F10-edited files keep their saved values through the launcher's reader.
+        let text = "[picture]\npanel_position = top-right\noverlay_opacity = 55%\n";
+        let loaded = parse(text);
+        assert_eq!(loaded["panel_position"], "top-right");
+        assert_eq!(loaded["overlay_opacity"], "55%");
+    }
+
+    #[test]
+    fn percent_choice_maps_to_f10_text_and_numeric_values() {
+        let def = defs_by_key("overlay_opacity");
+        assert_eq!(def.choice_index("80%"), Some(8));
+        assert_eq!(def.choice_index("0.8"), Some(8));
+        assert_eq!(def.choices[8].value, 0.80);
+    }
+
+    fn defs_by_key(key: &str) -> title::Setting {
+        *SETTINGS.iter().find(|d| d.key == key).unwrap()
     }
 
     #[test]

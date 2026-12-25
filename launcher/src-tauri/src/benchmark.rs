@@ -24,30 +24,32 @@ use crate::{
     settings::{self, DEFAULT, SETTINGS, Values},
 };
 
-const VERSION: &str = "0.7.3.post1";
-const PACKAGE: &str = "virage-v0.7.3.post1-win-x64";
-// Built from audited VIrage v0.7.3 source (commit 051e97ea + shutdown/warmup fixes)
-// and pinned to the GTA Hub release that ships this package.
-const SHA256: &str = "6cf62eefc08fa4f4b754e2d645f490c2cffeb32c93f35244c0749e9d197d1423";
+const VERSION: &str = "0.7.3";
+const PACKAGE: &str = "virage-v0.7.3-win-x64";
+// VIrage's own release. The hash is the one in its SHA256SUMS.
+const SHA256: &str = "157326c0b9a89ea5d6f0e2a7c1322a75779559e3c521ba218e2f1e714ef6be3d";
 
 const PACKAGE_URL: &str =
-    "https://git.gtahub.st/skuza/vodka/releases/download/v0.9.0/virage-v0.7.3.post1-win-x64.zip";
+    "https://github.com/VIrage-bench/VIrage/releases/download/v0.7.3/virage-v0.7.3-win-x64.zip";
 
+/// GitHub serves release files from here, under the number of VIrage's repository.
 fn package_redirect(url: &str) -> bool {
-    let Some((id, file)) = url.strip_prefix("https://lucia.st/git/skuza/vodka/v0.9.0/")
-        .and_then(|path| path.split_once('/')) else {
-        return false;
-    };
-    !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) && file == format!("{PACKAGE}.zip")
+    url.starts_with("https://release-assets.githubusercontent.com/github-production-release-asset/1479997384/")
 }
 
 #[test]
-fn benchmark_package_only_accepts_its_gtahub_attachment() {
-    let target = format!("https://lucia.st/git/skuza/vodka/v0.9.0/18745/{PACKAGE}.zip");
-    assert!(package_redirect(&target));
-    assert!(!package_redirect(&target.replace("lucia.st", "example.org")));
-    assert!(!package_redirect(&target.replace("v0.9.0", "v0.9.1")));
-    assert!(!package_redirect(&target.replace(PACKAGE, "other")));
+fn benchmark_package_only_accepts_virages_own_release_files() {
+    let target = "https://release-assets.githubusercontent.com/github-production-release-asset/1479997384/3ee18721?sig=x";
+    assert!(package_redirect(target));
+    for other in [
+        target.replace("https:", "http:"),
+        target.replace(".com/", ".com.example.org/"),
+        target.replace("1479997384", "1479997385"),
+        target.replace("release-assets.", "user@release-assets."),
+    ] {
+        assert!(!package_redirect(&other), "{other}");
+    }
+    assert!(PACKAGE_URL.ends_with(&format!("/v{VERSION}/{PACKAGE}.zip")));
 }
 const DISTURBED: &str = "Benchmark was disturbed by background load or window focus loss.";
 const DOWNLOAD_LIMIT: u64 = 256 * 1024 * 1024;
@@ -75,6 +77,8 @@ const SNAPSHOT: &[&str] = &[
     "reflex",
     "frame_generator",
     "ray_reconstruction",
+    "neural_rendering",
+    "frame_warp",
     "hdr",
 ];
 
@@ -179,6 +183,16 @@ pub struct Entry {
     track_hash: Option<String>,
     summary: Option<Summary>,
     passes: Vec<Pass>,
+    vram: Option<Vram>,
+}
+
+/// The game's video memory in a run, in MiB, from the core's own record.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Vram {
+    peak_mb: u32,
+    median_mb: u32,
+    budget_mb: u32,
 }
 
 #[derive(Serialize)]
@@ -223,6 +237,17 @@ fn report<T: serde::de::DeserializeOwned>(dir: &Path) -> Option<T> {
     directories(dir)
         .into_iter()
         .find_map(|path| read_json(&path.join("run.json")))
+}
+
+fn vram(dir: &Path) -> Option<Vram> {
+    directories(dir).into_iter().find_map(|run| {
+        let seen = settings::load_vram_observed(&run.join("data"))?;
+        Some(Vram {
+            peak_mb: seen.peak_used_mb,
+            median_mb: seen.median_used_mb,
+            budget_mb: seen.median_budget_mb,
+        })
+    })
 }
 
 // Translation keys and driver blob names use a two-digit hex shard.
@@ -279,6 +304,7 @@ pub fn overview(base: &Path, control: &Control, cache_dir: &Path) -> Overview {
                 track_hash,
                 summary,
                 passes,
+                vram: vram(&path),
             })
         })
         .collect();
@@ -818,6 +844,7 @@ fn isolate_mods(runner: &mut Command, mods: &Path) {
     runner
         .env("LARP_MODS_DIR", mods)
         .env("LARP_MODS_DIR_ONLY", "1")
+        .env("VISE_XINPUT_NO_BOOTSTRAP", "1")
         .env_remove("LARP_NO_MODS");
 }
 
@@ -843,6 +870,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_run_shows_the_video_memory_its_core_recorded() {
+        let run = tempfile::tempdir().unwrap();
+        assert!(vram(run.path()).is_none());
+        let data = run.path().join("20261225T000000Z-1").join("data");
+        let file = settings::path(&data).with_file_name("vram-observed.json");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let mut record = serde_json::to_value(crate::budget::vram::Settings::default()).unwrap();
+        record.as_object_mut().unwrap().extend(
+            serde_json::json!({
+                "schema": 1, "windows": 7, "gpu": "RTX 3070", "driverVersion": "1.2.3.4",
+                "peakUsedMb": 5930, "medianUsedMb": 5363, "medianBudgetMb": 7168,
+                "maxPressureLevel": 0, "overTargetSamples": 0, "totalSamples": 6030
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+        );
+        fs::write(&file, serde_json::to_vec(&record).unwrap()).unwrap();
+        let seen = vram(run.path()).unwrap();
+        assert_eq!((seen.peak_mb, seen.median_mb, seen.budget_mb), (5930, 5363, 7168));
+        fs::write(&file, b"{}").unwrap();
+        assert!(vram(run.path()).is_none());
+    }
+
+    #[test]
     fn runner_loads_only_the_benchmark_mods() {
         let mut runner = Command::new("virage.exe");
         runner
@@ -851,6 +903,7 @@ mod tests {
         isolate_mods(&mut runner, Path::new("benchmark-mods"));
         assert_eq!(env_value(&runner, "LARP_MODS_DIR"), Some("benchmark-mods"));
         assert_eq!(env_value(&runner, "LARP_MODS_DIR_ONLY"), Some("1"));
+        assert_eq!(env_value(&runner, "VISE_XINPUT_NO_BOOTSTRAP"), Some("1"));
         assert!(
             runner
                 .get_envs()
@@ -1204,5 +1257,16 @@ mod tests {
         assert_eq!(overrides.get("upscaler").map(String::as_str), Some("dlss"));
         assert!(!overrides.contains_key("upscaler_mode"));
         assert!(!overrides.contains_key("frame_rate"));
+    }
+
+    #[test]
+    #[ignore = "Downloads VIrage from GitHub"]
+    fn the_published_package_installs() {
+        let base = tempfile::tempdir().unwrap();
+        let installed = install(base.path(), &CancellationToken::new()).unwrap().unwrap();
+        assert!(complete(&installed));
+        for track in TRACKS {
+            assert!(["tracks", "tracks/zones"].iter().any(|dir| installed.join(dir).join(format!("{track}.toml")).is_file()), "{track}");
+        }
     }
 }

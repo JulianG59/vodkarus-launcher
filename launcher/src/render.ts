@@ -73,6 +73,12 @@ const TITLE_CASE: Values = {
   standard: 'Standard',
   cinematic: 'Cinematic',
   auto: 'Auto',
+  'top-left': 'Top left',
+  'top-right': 'Top right',
+  'bottom-left': 'Bottom left',
+  'bottom-right': 'Bottom right',
+  'top-center': 'Top center',
+  'bottom-center': 'Bottom center',
 }
 
 function el<T extends HTMLElement = HTMLElement>(id: string): T | null {
@@ -313,7 +319,10 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
   if (key === 'allowTearing' && state.config.launch.vsync) {
     return { disabled: true, offHint: t('No effect while VSync is on. Turn off VSync to use it.') }
   }
-  if (key === 'first_person_fov' && settingValue('first_person') !== 'on') {
+  if (key === 'shadow_smoothing' && ['default', 'low'].includes(settingValue('rt_local_shadows'))) {
+    return { disabled: true, offHint: t('Needs {0} on {1} or higher.', t('Ray-traced local shadows'), t('Medium')) }
+  }
+  if (key === 'first_person_fov' && ['default', 'off'].includes(settingValue('first_person'))) {
     return { disabled: true, offHint: t('Turn on {0} first.', t('First-person view')) }
   }
   if (!state.config.launch.dsTriggers && ownTriggers.includes(key)) {
@@ -499,8 +508,8 @@ function formatSliderReadout(
 
 function defaultResolutionLabel(): string {
   const { console: profile, ultrawide } = state.config.launch
-  const { displayWidth: width, displayHeight: height } = state.hardware ?? {}
-  if (ultrawide && width && height && (width < 640 || width > 7680 || height < 360 || height > 4320)) {
+  const { displayWidth: width, displayHeight: height, fixedSize } = state.hardware ?? {}
+  if (ultrawide && !fixedSize && width && height && (width < 640 || width > 7680 || height < 360 || height > 4320)) {
     return t('Auto ({0})', 'uw-options.ini')
   }
   return t('Auto ({0})', formatChoiceLabel(outputSize(profile, 'default', state.hardware, ultrawide)))
@@ -508,9 +517,9 @@ function defaultResolutionLabel(): string {
 
 function renderAspectRatioRow(): string {
   const { console: profile, resolution, ultrawide } = state.config.launch
-  const { displayWidth: width, displayHeight: height } = state.hardware ?? {}
-  const iniAuto = ultrawide && !!width && !!height && (width < 640 || width > 7680 || height < 360 || height > 4320)
-  const aspect = !iniAuto && width && height
+  const { displayWidth: width, displayHeight: height, fixedSize } = state.hardware ?? {}
+  const iniAuto = ultrawide && !fixedSize && !!width && !!height && (width < 640 || width > 7680 || height < 360 || height > 4320)
+  const aspect = !iniAuto && ((width && height) || (ultrawide && fixedSize))
     ? resolutionAspect(outputSize(profile, 'default', state.hardware, ultrawide)) : undefined
   const current = resolutionAspect(resolution) ?? 'default'
   const auto = aspect ? t('Auto ({0})', aspect) : t('Auto')
@@ -534,10 +543,10 @@ function renderAspectRatioRow(): string {
 }
 
 function resolutionHints(size: string): string {
-  const { displayWidth: width, displayHeight: height } = state.hardware ?? {}
+  const { displayWidth: width, displayHeight: height, fixedSize } = state.hardware ?? {}
   if (!width || !height) return ''
   const { console: profile, ultrawide } = state.config.launch
-  if (size === 'default' && ultrawide && (width < 640 || width > 7680 || height < 360 || height > 4320)) return ''
+  if (size === 'default' && ultrawide && !fixedSize && (width < 640 || width > 7680 || height < 360 || height > 4320)) return ''
   const output = outputSize(profile, size, state.hardware, ultrawide)
   const [w, h] = output.split('x').map(Number)
   const picture = resolutionAspect(output)
@@ -777,6 +786,10 @@ function renderLaunchFieldRow(field: LaunchFieldMeta, customControl?: string): s
   } else if (field.control === 'toggle') {
     const checked = Boolean(val) && !(field.key === 'useMfgUnlocker' && dim.disabled)
     controlHtml = renderSwitch('option', field.key, field.label, checked, dim.disabled)
+  } else if (field.control === 'text') {
+    cellClass += ' wide'
+    controlHtml = `<input id="${id}" class="input" type="text" data-option="${esc(field.key)}" dir="ltr"
+      value="${esc(val ?? '')}" placeholder="LARP_NAME=value" spellcheck="false" autocomplete="off"${dim.disabled ? ' disabled' : ''}>`
   } else {
     cellClass += field.key === 'mipBias' ? ' wide' : ' num-cell'
     controlHtml = `

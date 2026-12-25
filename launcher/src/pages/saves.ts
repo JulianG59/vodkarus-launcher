@@ -36,7 +36,7 @@ function rememberFolder(dataDir: string): void {
 }
 
 function redrawSaves(): void {
-  if (state.tab === 'Saves') views.renderPane()
+  views.renderPane('Saves')
 }
 
 function clearSaveSourcesNotice(): void {
@@ -53,14 +53,12 @@ async function refreshSaveSources(): Promise<void> {
   const extra = state.savesExtra
   const overview: NonNullable<typeof state.saveOverview> = { dataDir }
   const reads: Promise<void>[] = []
-  if (state.tab === 'Saves') {
-    state.saveOverview = overview
-    reads.push(
-      currentSaves(dataDir).then(value => { overview.current = value }, error => { overview.currentError = String(error) }),
-      listSaveBackups(dataDir).then(value => { overview.backups = value }, error => { overview.backupsError = String(error) }),
-    )
-    for (const read of reads) void read.then(() => { if (active()) redrawSaves() })
-  }
+  state.saveOverview = overview
+  reads.push(
+    currentSaves(dataDir).then(value => { overview.current = value }, error => { overview.currentError = String(error) }),
+    listSaveBackups(dataDir).then(value => { overview.backups = value }, error => { overview.backupsError = String(error) }),
+  )
+  for (const read of reads) void read.then(() => { if (active()) redrawSaves() })
   state.saveSources = null
   redrawSaves()
   // The backend also checks filesystem identity, including aliases and nested paths.
@@ -267,13 +265,12 @@ const savesPage: Page = {
 async function changeSaves<T>(action: string, work: () => Promise<T>): Promise<T> {
   const focus = state.tab === 'Saves' ? document.activeElement?.id : undefined
   state.setupBusy = action
-  views.renderPane()
+  views.renderPane('Play', 'Saves', 'System')
   try {
     return await work()
   } finally {
     state.setupBusy = null
-    if (state.tab === 'Saves' || state.tab === 'System' || state.tab === 'Play') views.renderPane()
-    else views.updateChrome()
+    views.renderPane('Play', 'Saves', 'System')
     if (focus && state.tab === 'Saves' && document.activeElement === document.body) el(focus)?.focus({ preventScroll: true })
   }
 }
@@ -287,10 +284,9 @@ function rememberBackup(dataDir: string, backupId: string | null): void {
 // Also used by first run. Never commit a preview after a path change or a cancelled dialog.
 async function importSaveSource(src: SaveSource): Promise<ImportResult | null> {
   const dataDir = state.config.paths.dataDir
-  const tab = state.tab
   if (!dataDir || src.dataDir === dataDir || saveChangesBlocked()) return null
   const key = 'saves:' + JSON.stringify([dataDir, src.dataDir])
-  const active = () => state.config.paths.dataDir === dataDir && state.tab === tab
+  const active = () => state.config.paths.dataDir === dataDir
   try {
     return await changeSaves('saves-preview', async () => {
       const preview = await previewSaveImport(dataDir, src.dataDir)
@@ -319,9 +315,8 @@ async function importSaveSource(src: SaveSource): Promise<ImportResult | null> {
 // Changes one setting. Both folders stay as they are. Also used by first run.
 async function useSaveSource(src: SaveSource): Promise<boolean> {
   const dataDir = state.config.paths.dataDir
-  const tab = state.tab
   if (!dataDir || src.dataDir === dataDir || saveChangesBlocked()) return false
-  const active = () => state.config.paths.dataDir === dataDir && state.tab === tab &&
+  const active = () => state.config.paths.dataDir === dataDir &&
     !isBusyProcess() && !state.updateInstalling && !state.runtimeBusy
   try {
     await changeSaves('saves-preview', async () => {

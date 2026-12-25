@@ -7,7 +7,7 @@ import { launcherScript, modules, statements } from './launcher-source.mjs'
 import { defaultUpscalerMode, launchFields, outputSize, segmentedTitleControls } from '../src/controls.ts'
 
 const source = modules.find(m => m.fileName === 'graphics-presets.ts')
-const names = ['runtimeInstallStatus', 'runtimePercent', 'drawRuntimeProgress', 'frameGenProvider', 'warnNeuralRendering', 'launchHook', 'selectedLaunchHook', 'unlockerRelevant', 'selectedFrameGenProvider', 'neuralRenderingWarning', 'settingValue', 'dlssFgStackState', 'renderPresetRow', 'graphicsSummary',
+const names = ['runtimeInstallStatus', 'runtimePercent', 'drawRuntimeProgress', 'frameGenProvider', 'warnNeuralRendering', 'launchHook', 'selectedLaunchHook', 'unlockerRelevant', 'selectedFrameGenProvider', 'neuralRenderingWarning', 'settingValue', 'dlssFgStackState', 'renderPresetRow', 'graphicsParts', 'graphicsSummary',
   'presetControls', 'verdict', 'renderGraphicsTop', 'showPreset', 'focusRow', 'runAction',
   'applySetupFix', 'recommendedPreset', 'frameGenerationOptions', 'frameGeneratorNotes', 'selectedRuntimes', 'runtimePlan', 'vendor', 'isTitleModified',
   'renderConsoleProfileControl', 'renderChoices', 'renderSegmentedHtml', 'renderLaunchFieldRow', 'fields',
@@ -454,7 +454,7 @@ test('Graphics shows the active preset, gated Pro and a profile-scoped one-step 
   const choices = [...html.matchAll(/data-seg-key="console" data-seg-value="([^"]+)"/g)].map(m => m[1])
   assert.deepEqual(choices, ['series-s', 'series-x', 'ps5-pro'])
   assert.deepEqual(segmentedTitleControls.frame_generation.map(o => o.value), ['default', '2x', '3x', '4x'])
-  assert.deepEqual(segmentedTitleControls.frame_rate.map(o => o.value), ['default', '20', '30', '40', '60', '120'])
+  assert.deepEqual(segmentedTitleControls.frame_rate.map(o => o.value), ['default', '20', '25', '30', '40', '60', '120'])
   app.hardware.vramBytes = 11.49 * 2 ** 30
   assert.doesNotMatch(app.renderConsoleProfileControl(), /data-seg-value="ps5-pro"[^>]*disabled/)
   assert.doesNotMatch(app.renderConsoleProfileControl(), /quick-hint/)
@@ -585,6 +585,7 @@ test('Graphics distinguishes queued, installing and manual DLSS and updates only
   assert.match(s.renderDlssRuntimeCallouts(), /data-runtime-percent="dlss">52%/)
   const slot = { dataset: { runtimePercent: 'dlss' } }
   s.document = { querySelectorAll: () => [slot] }
+  s.el = () => null
   s.runtimeProgress.bytes = 73
   s.drawRuntimeProgress()
   assert.equal(slot.textContent, '73%')

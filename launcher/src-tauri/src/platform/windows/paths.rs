@@ -45,6 +45,7 @@ pub fn initial(base: &Path) -> Config {
             [
                 dir.join("vodkarus.exe"),
                 dir.join("bin").join("vodkarus.exe"),
+                dir.join("vodka.exe"),
                 dir.join("larp.exe"),
                 dir.join("bin").join("larp.exe"),
             ]
@@ -149,10 +150,15 @@ pub(crate) fn base_dir(
 }
 
 pub(crate) fn shader_dir(root: &Path) -> Option<PathBuf> {
-    let source_shaders = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders/replace");
-    [root.join("shader-replace"), source_shaders]
-        .into_iter()
-        .find(|p| p.is_dir())
+    let packaged = root.join("shader-replace");
+    if packaged.is_dir() {
+        return Some(packaged);
+    }
+    // Only a build from a checkout uses its sources. A release has no such folder
+    // on the player's PC and must not hold the path of the PC it was built on.
+    (env!("VODKA_BUILD_ID") == "dev")
+        .then(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders/replace"))
+        .filter(|p| p.is_dir())
 }
 
 pub(crate) use crate::config::validate_path as check_path;

@@ -29,6 +29,7 @@
 
 .bench-error { color: var(--danger); font-size: 13px; overflow-wrap: anywhere; }
 .bench-page > .bench-error { padding-inline: 2px; }
+.bench-commands { margin: 0; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 
 .bench-body { padding: 2px 18px 12px; }
 .bench-hint { padding: 12px 18px 0; }

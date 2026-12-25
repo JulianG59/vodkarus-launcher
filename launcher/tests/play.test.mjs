@@ -11,7 +11,7 @@ const names = ['gameFileWarning', 'runtimeInstallStatus', 'runtimePercent', 'sel
   'showFirstRun', 'requiredSetupFailure', 'firstRunReady', 'firstRunPlayHint', 'firstRunSubtitle',
   'settingValue', 'formatChoiceLabel', 'beginPreparation', 'finishPreparation',
   'setPlayWhenDone', 'playWhenDone', 'preparationInputs', 'preparationPaths', 'shadersReady', 'isPlaying',
-  'playHeading', 'statusText', 'activityText', 'updateTopbarLiveChip', 'updateActionbar', 'updateShaderDrawer', 'runtimeNote', 'dlssFgStackState',
+  'playHeading', 'homeText', 'statusText', 'activityText', 'updateTopbarLiveChip', 'updateActionbar', 'updateShaderDrawer', 'runtimeNote', 'dlssFgStackState',
   'requestPlayAfterFocus', 'renderFactsBarInner']
 const variables = ['TITLE_CASE', 'activeInputs', 'preparedProfiles', 'preparedInputs', 'launchAfter', 'focusAfterStart']
 const parts = statements.filter(node =>
@@ -24,7 +24,7 @@ function fixture(nvidia = true) {
   const elements = {}
   const writes = []
   const state = {
-    graphicsSummary: () => 'Series S, DLSS Quality, 1920×1080', listSeparator: () => ', ',
+    mirrorHome() {}, graphicsSummary: () => 'Series S, DLSS Quality, 1920×1080', listSeparator: () => ', ',
     graphicsPresets: () => [{ label: 'Balanced' }], matchesPreset: () => state.preset ?? true,
     hdrSliderFields, elements, writes, hardware: { arch: 'ada' },
     ready: true, hardwarePending: false, values: { frame_rate: '40' }, pendingSettingWrites: {},
@@ -206,6 +206,31 @@ test('footer shows the current setup, can cancel with missing data, and estimate
   assert.deepEqual([...s.playHeading()], ['The game closed unexpectedly', ''])
   s.process.crash = null
   assert.equal(s.playHeading()[0], 'Ready to play')
+})
+
+test('Play names the graphics card when idle, and says what it is doing otherwise', () => {
+  const s = fixture()
+  s.pathStates = { gameDir: { detail: 'Checking…' } }
+  assert.deepEqual([...s.homeText()], ['Checking…', ''])
+  s.pathStates.gameDir.detail = 'Ready'
+  assert.deepEqual([...s.homeText()], ['Ready to play', 'GPU'])
+  const status = s.elements['foot-status'] = {}
+  const title = s.elements['rail-status-text'] = {}, detail = s.elements['rail-status-detail'] = {}
+  // The bar says what a Play click would start. The large heading on Play lists that below.
+  const home = s.elements['home-status'] = {}, homeTitle = s.elements['home-title'] = {}, homeDetail = s.elements['home-detail'] = {}
+  s.updateTopbarLiveChip()
+  for (const [bar, heading, line, text] of [[status, title, detail, 'Balanced, Series S, DLSS Quality, 1920×1080'], [home, homeTitle, homeDetail, 'GPU']]) {
+    assert.deepEqual([heading.textContent, line.textContent.replace(/[\u2066-\u2069]/g, ''), bar.hidden], ['Ready to play', text, false])
+  }
+  s.process = { kind: 'play', active: true }
+  assert.deepEqual([...s.homeText()], ['Running · 10000', ''])
+  s.process = { kind: 'play', active: false, failed: true, crash: {} }
+  assert.deepEqual([...s.homeText()], ['The game closed unexpectedly', ''])
+  s.process = undefined
+  s.setupChecks = [{ id: 'gamefiles', status: 'bad' }]
+  assert.deepEqual([...s.homeText()], ['Game files · Fix needed', 'System → Health'])
+  s.ready = false
+  assert.deepEqual([...s.homeText()], ['Finish setup to play', ''])
 })
 
 test('first run keeps a secondary menu and keyboard preparation focuses the checkbox only once', () => {

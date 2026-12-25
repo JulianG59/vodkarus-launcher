@@ -63,7 +63,9 @@ pub fn probe<T>(root: &Path, check: impl FnOnce() -> T) -> Result<T> {
 }
 
 pub fn lock_setup(id: &str, root: &Path, config: &crate::Config) -> Result<Option<Installation>> {
-    if !matches!(id, "nvprofile" | "gpupref" | "shaders" | "dxr") {
+    // Not `gpupref` or `hags`: they only write a Windows setting for the next
+    // start, which a running game neither reads nor holds.
+    if !matches!(id, "nvprofile" | "shaders" | "dxr") {
         return Ok(None);
     }
     // An update can temporarily remove the executable. In that case the
@@ -304,10 +306,13 @@ mod tests {
         fs::write(&marker, b"keep").unwrap();
         config.paths.shader_replace = pack;
         let updating = lock_install(root).unwrap();
-        for id in ["nvprofile", "gpupref", "shaders"] {
+        for id in ["nvprofile", "shaders"] {
             let error = crate::pcsetup::apply(id, &config, other.path()).unwrap_err();
             assert!(error.to_string().contains("already in use"), "{error:#}");
         }
+        // The choice of the graphics card waits for no game. Only the missing program stops it here.
+        let error = crate::pcsetup::apply("gpupref", &config, other.path()).unwrap_err();
+        assert!(!error.to_string().contains("already in use"), "{error:#}");
         assert_eq!(fs::read(&marker).unwrap(), b"keep");
         drop(updating);
         let other_update = lock_install(other.path()).unwrap();

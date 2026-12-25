@@ -264,6 +264,8 @@ pub unsafe fn install(base: usize, sensitivity: Option<f32>, invert_y: bool, men
         }
     };
     AFTER.store(stub, Ordering::Relaxed);
+    // Direct callers of install also supply a verified image.
+    SCREENS.store(base, Ordering::Release);
     BASE.store(base, Ordering::Release);
     // SAFETY: the caller's promise; `hook_entry` compares the prologue first.
     match unsafe { callhook::hook_entry(base + LOOK_PULL, &LOOK_PULL_PROLOGUE, look_entered) } {
@@ -1274,13 +1276,12 @@ unsafe fn hud_table(base: usize) -> Option<(u64, usize)> {
     }
 }
 
-/// The weapon / equipment / radio wheel shows (and no pause or shop menu).
-pub fn radial_wheel_active() -> bool {
-    let base = BASE.load(Ordering::Acquire);
+/// The weapon / equipment / radio wheel shows at `base` (and no pause or shop menu).
+fn radial_wheel_shown(base: usize) -> bool {
     if base == 0 || map_active() {
         return false;
     }
-    // SAFETY: `BASE` is set only for the image of [`BUILD`].
+    // SAFETY: `SCREENS` (and `BASE` when set) holds the mapped image of [`BUILD`].
     unsafe {
         let byte = |rva: usize| *((base + rva) as *const u8);
         if byte(UI_FRONTEND_ACTIVE) != 0
@@ -1297,11 +1298,24 @@ pub fn radial_wheel_active() -> bool {
     }
 }
 
+/// The weapon / equipment / radio wheel shows (and no pause or shop menu).
+/// Screen data comes from `SCREENS`, so this also works when `NativeAim = 0`
+/// leaves the look hook and `BASE` unset.
+pub fn radial_wheel_active() -> bool {
+    radial_wheel_shown(SCREENS.load(Ordering::Acquire))
+}
+
 /// Why the mouse is not the look's now, of the title's screens: frontend,
 /// pause, no player yet, the pause or shop menu, a modal; `None` in the
 /// world (the weapon wheel included).
 pub fn menu_or_paused() -> Option<&'static str> {
-    screen_shown(BASE.load(Ordering::Acquire), false)
+    menu_or_paused_at(BASE.load(Ordering::Acquire), SCREENS.load(Ordering::Acquire))
+}
+
+fn menu_or_paused_at(look: usize, screens: usize) -> Option<&'static str> {
+    // NativeAim = 0 skips the look hook, but the virtual stick still needs
+    // to leave positional mode when the player opens the save menu.
+    screen_shown(if look == 0 { screens } else { look }, false)
 }
 
 /// The player's wanted stars, read at most every quarter second; `None` where
@@ -2441,13 +2455,19 @@ mod tests {
             assert!(play());
         }
         // Enter the map through pause, navigate, then return to play.
+        // The virtual stick sees both phases even without a look hook.
+        assert_eq!(menu_or_paused_at(0, 0), None);
         data[MENU_PAUSE - SYS_PAUSE].set(1);
         assert!(!play());
+        assert_eq!(menu_or_paused_at(0, base), Some("menu_pause"));
+        assert_eq!(menu_or_paused_at(base, 0), Some("menu_pause"));
         components[0][7].set(2 << 16);
         data[MENU_PAUSE - SYS_PAUSE].set(0);
         assert!(!play());
+        assert_eq!(menu_or_paused_at(0, base), Some("pause_menu"));
         components[0][7].set(0);
         assert!(play());
+        assert_eq!(menu_or_paused_at(0, base), None);
         modal[5].set(1);
         assert!(!play());
         modal[5].set(0);
@@ -2457,6 +2477,76 @@ mod tests {
         hud[5].set(3);
         entries[1][1].set(0); // incomplete wheel entry
         assert!(!play());
+    }
+
+    #[test]
+    fn radial_wheel_reads_live_screens_without_the_native_aim_hook() {
+        const CHILD: &str = "LARP_TEST_RADIAL_WHEEL_SCREENS";
+        if std::env::var(CHILD).is_err() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("1 passed;"),
+                "radial wheel child failed:\n{stdout}\n{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        use super::*;
+        use std::cell::Cell;
+        let mut image = crate::title_image::TitleImage::new(SYS_PAUSE..MENU_PAUSE + 1);
+        let base = image.base();
+        let data = Cell::from_mut(image.bytes_mut()).as_slice_of_cells();
+        let mut vtable = [0u64; 6];
+        vtable[5] = (base + HUD_STD_STATE_VFN) as u64;
+        let components: [[Cell<u64>; 8]; 3] = Default::default();
+        let entries: [[Cell<u64>; 2]; 3] = Default::default();
+        for (i, hash) in [HUD_PAUSE_MENU, HUD_QUICK_SELECT, HUD_SHOP_MENU].into_iter().enumerate() {
+            components[i][0].set(vtable.as_ptr() as u64);
+            entries[i][0].set(u64::from(hash));
+            entries[i][1].set(components[i].as_ptr() as u64);
+        }
+        let hud: [Cell<u64>; 6] = Default::default();
+        hud[4].set(entries.as_ptr() as u64);
+        hud[5].set(entries.len() as u64);
+        let set = |rva: usize, value: u64| {
+            for (i, byte) in value.to_ne_bytes().into_iter().enumerate() {
+                data[rva - SYS_PAUSE + i].set(byte);
+            }
+        };
+        set(LOCAL_PLAYER, base as u64);
+        set(UI_HUD_MGR, hud.as_ptr() as u64);
+        // NativeAim = 0 leaves the look hook (BASE) unset, but install_for
+        // still published the supported image address to SCREENS.
+        SCREENS.store(base, Ordering::Release);
+        BASE.store(0, Ordering::Release);
+        // The quick-select component starts hidden; a hidden wheel is false.
+        assert!(!radial_wheel_active());
+        components[1][7].set(2 << 16);
+        assert!(radial_wheel_active(), "SCREENS must identify the wheel without NativeAim");
+        for i in [0, 2] {
+            components[i][7].set(2 << 16);
+            assert!(!radial_wheel_active(), "pause/shop menu hides the wheel check");
+            components[i][7].set(0);
+        }
+        set(UI_FRONTEND_ACTIVE, 1);
+        assert!(!radial_wheel_active());
+        set(UI_FRONTEND_ACTIVE, 0);
+        assert!(radial_wheel_active());
+        data[USER_PAUSE - SYS_PAUSE].set(1);
+        assert!(!radial_wheel_active());
+        data[USER_PAUSE - SYS_PAUSE].set(0);
+        assert!(radial_wheel_active());
+        set(LOCAL_PLAYER, 0);
+        assert!(!radial_wheel_active());
+        set(LOCAL_PLAYER, base as u64);
+        assert!(radial_wheel_active());
+        SCREENS.store(0, Ordering::Release);
+        assert!(!radial_wheel_active());
     }
 
     #[test]
