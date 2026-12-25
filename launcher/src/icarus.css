@@ -1,0 +1,373 @@
+/* Vodkarus: the Icarus look (the Rob Run menu of the Icarus scripts).
+ * Loaded last. Left icon-less sidebar with accent tab bars, header hairline,
+ * flat graphite cards with small uppercase titles, thin switches and sliders,
+ * no slants. Colours still come from the theme tokens, so every palette works. */
+:root {
+  --font-sans: "Segoe UI", Tahoma, sans-serif;
+  --font-display: "Segoe UI", Tahoma, sans-serif;
+  --radius-xs: 3px;
+  --radius-sm: 3px;
+  --radius-md: 5px;
+  --sk: 0deg;
+  --ic-side: 168px;
+  --ic-win: 6px;
+  --ic-card: 5px;
+  --ic-ctl: 3px;
+  --slab: var(--accent);
+  --gutter: 20px;
+  --inset: 20px;
+}
+
+/* ----------------------------------------------------------- frame layout */
+.app-frame {
+  display: grid !important;
+  grid-template-columns: var(--ic-side) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  background: var(--bg);
+}
+.app-frame > .top {
+  grid-column: 1;
+  grid-row: 1 / -1;
+}
+.app-frame > .tabs,
+.app-frame > .canvas,
+.app-frame > .actionbar,
+.app-frame > .update-banner {
+  grid-column: 2;
+}
+.app-frame > .tabs { grid-row: 1; }
+.app-frame > .canvas { grid-row: 2; }
+.app-frame > .actionbar { grid-row: 3; }
+.app-frame > .update-banner { grid-row: 4; }
+.app-frame > .titlebar {
+  grid-column: 2;
+  z-index: 6;
+}
+
+/* ---------------------------------------------------------------- sidebar */
+.top {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  height: auto;
+  padding: 0 !important;
+  background: var(--bg-elevated);
+  border-inline-end: 1px solid var(--border);
+}
+.brand {
+  height: 44px;
+  margin: 0;
+  padding: 0 14px;
+  gap: 6px;
+  align-items: center;
+  border-bottom: 1px solid var(--border);
+}
+.brand .brand-mark {
+  display: none;
+}
+.brand b,
+.top.compact-links .brand b {
+  font: 700 13px/1 var(--font-sans);
+  font-stretch: normal;
+  letter-spacing: 0.06em;
+  color: var(--accent);
+}
+.brand .brand-build {
+  font: 600 13px/1 var(--font-sans);
+  color: var(--fg-subtle);
+}
+.top .nav {
+  flex-direction: column;
+  height: auto;
+  padding: 8px 6px;
+  gap: 1px;
+  overflow: visible;
+  white-space: normal;
+}
+.slab {
+  display: none;
+}
+.nv,
+.top.compact-links .nv {
+  height: 30px;
+  padding: 0 12px 0 16px;
+  border-radius: var(--ic-ctl);
+  font: 600 13px/1 var(--font-sans);
+  font-stretch: normal;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--fg-muted);
+  transition: background 0.12s, color 0.12s;
+}
+.nv:hover {
+  background: var(--surface);
+  color: var(--fg);
+}
+.nv[aria-selected='true'] {
+  background: var(--surface-hover);
+  color: var(--fg);
+}
+.nv[aria-selected='true']::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+}
+.nv .badge {
+  inset: 7px 8px auto auto;
+}
+.top .rail-links {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 10px;
+  border-top: 1px solid var(--border);
+}
+.top .rail-link,
+.top.icon-links .rail-link,
+.top .rail-link.discord {
+  width: auto;
+  height: 30px;
+  min-height: 30px;
+  padding: 0 10px;
+  justify-content: flex-start;
+  transform: none;
+  border-radius: var(--ic-ctl);
+  box-shadow: inset 0 0 0 1px var(--border);
+  background: var(--surface);
+  color: var(--fg-muted);
+}
+.top .rail-link > * {
+  transform: none;
+}
+.top .rail-link:hover {
+  transform: none;
+  filter: none;
+  background: var(--surface-hover);
+  color: var(--fg);
+}
+.top .rail-link-text,
+.top.icon-links .rail-link-text {
+  display: flex;
+}
+.top .rail-link-text strong,
+.top.compact-links .rail-link-text strong {
+  font: 600 12px/1 var(--font-sans);
+  text-transform: none;
+}
+.top .rail-link-text small {
+  display: none;
+}
+.top .rail-link-icon {
+  color: var(--accent);
+}
+
+/* ---------------------------------------------------- header / section tabs */
+.tabs {
+  height: 44px;
+  min-height: 44px;
+  padding-inline: 20px 208px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+.underline-tab,
+.tab {
+  font: 600 13px/1 var(--font-sans) !important;
+  text-transform: none !important;
+  letter-spacing: 0 !important;
+}
+.ul {
+  height: 2px !important;
+  background: var(--accent) !important;
+  transform: translateX(var(--x, 0px)) !important;
+}
+
+/* ------------------------------------------------------------------ canvas */
+.canvas {
+  background: var(--bg);
+}
+.page-head h1,
+.page-head h2,
+h1,
+h2 {
+  font-family: var(--font-sans) !important;
+  font-style: normal !important;
+  font-stretch: normal !important;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+/* Cards: graphite surface, hairline, small uppercase low-contrast title. */
+.side-card,
+.settings-group,
+.preset-card,
+.fact-item,
+.inspector,
+.card,
+.setup-step {
+  background: var(--bg-elevated);
+  border-radius: var(--ic-card) !important;
+  box-shadow: inset 0 0 0 1px var(--border) !important;
+}
+.card-head,
+.settings-group > h3,
+.settings-group-title,
+.side-card h3 {
+  font: 600 12px/1.2 var(--font-sans) !important;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--fg-subtle) !important;
+}
+
+/* Setting rows: label lifts on hover like Icarus rows. */
+.setting-row {
+  border-radius: var(--ic-ctl);
+}
+.setting-row label.setting-label {
+  color: var(--fg-muted);
+  transition: color 0.12s;
+}
+.setting-row:hover label.setting-label {
+  color: var(--fg);
+}
+
+/* ---------------------------------------------------------------- controls */
+.btn {
+  border-radius: var(--ic-ctl) !important;
+  transform: none !important;
+  font-style: normal !important;
+  font-stretch: normal !important;
+  text-transform: none !important;
+  letter-spacing: 0 !important;
+  box-shadow: inset 0 0 0 1px var(--border);
+  background: var(--surface);
+}
+.btn:hover:enabled {
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+.btn > * {
+  transform: none !important;
+}
+.btn.primary {
+  background: var(--accent) !important;
+  color: var(--accent-fg) !important;
+  box-shadow: none;
+}
+.input,
+.select-native,
+.seg-btn,
+.num-wrap {
+  border-radius: var(--ic-ctl) !important;
+}
+.input:focus,
+.select-native:focus {
+  box-shadow: inset 0 0 0 1px var(--accent) !important;
+}
+
+/* Switch: 22 x 12 track, knob inside, accent when on. */
+.switch {
+  height: 24px;
+}
+.switch-track {
+  width: 26px;
+  height: 14px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+.switch-track::after {
+  top: 3px;
+  inset-inline-start: 3px;
+  width: 8px;
+  height: 8px;
+  background: var(--fg-muted);
+}
+.switch input:checked + .switch-track {
+  background: var(--accent);
+}
+.switch input:checked + .switch-track::after {
+  transform: translateX(calc(var(--inline-sign) * 12px));
+  background: #f0f1f4;
+}
+
+/* Slider: 3 px accent track, small white knob. */
+input[type="range"] {
+  accent-color: var(--accent);
+  height: 14px;
+}
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 2px;
+  background: var(--border);
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 9px;
+  height: 9px;
+  margin-top: -3px;
+  border-radius: 50%;
+  background: #f0f1f4;
+  border: 0;
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+/* ---------------------------------------------------------------- action bar */
+.actionbar {
+  background: var(--bg-elevated);
+  border-top: 1px solid var(--border);
+}
+.actionbar .launch-group .btn,
+.actionbar .btn.play,
+.play-btn {
+  transform: none !important;
+  border-radius: var(--ic-ctl) !important;
+  font-style: normal !important;
+}
+.actionbar #topbar-launch,
+.actionbar [data-action="play"],
+.actionbar .launch-group > .btn:first-child {
+  font: 700 16px/1 var(--font-sans) !important;
+  letter-spacing: 0.02em !important;
+}
+
+/* Scrollbars: thin graphite thumb. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+/* ---------------------------------------------------------- language */
+.titlebar { align-items: center; }
+.title-lang {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  margin-right: 8px;
+  padding: 0 8px;
+  border-radius: var(--ic-ctl, 3px);
+  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--fg-muted);
+  font: 600 11px/1 var(--font-sans);
+  letter-spacing: .04em;
+  -webkit-app-region: no-drag;
+  cursor: pointer;
+}
+.title-lang:hover, .title-lang:focus-within { color: var(--fg); box-shadow: inset 0 0 0 1px var(--accent); }
+.title-lang select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.title-lang option { background: var(--surface); color: var(--fg); }
+@media (max-width: 1180px) {
+  .tabs .search-wrap { width: 112px; }
+  .tabs .tab-track { gap: 20px; }
+}
