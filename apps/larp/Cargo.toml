@@ -28,6 +28,7 @@ clap.workspace = true
 walkdir.workspace = true
 larp-tracy.workspace = true
 larp-ultrawide.workspace = true
+vodkarus-mods = { path = "../../crates/vodkarus-mods" }
 vodkarus-trainer = { path = "../../crates/vodkarus-trainer" }
 tracing.workspace = true
 

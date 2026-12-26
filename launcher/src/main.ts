@@ -21,6 +21,7 @@ import {
 import { appendLogs, refreshLogs, setAutoScroll, showProcessResult } from './pages/logs'
 import { cancelRemapCapture, resetRemapAction, startRemapCapture } from './pages/remap'
 import { changeMods, refreshMods, setMod } from './pages/mods'
+import { autoUpdateMods, modProgressed, setAutoUpdate } from './pages/mod-browser'
 import { setQuitGame } from './pages/quit-game'
 import { setFixedPages, setPlayPage } from './long-page'
 import { setKeepNews, startNews } from './whats-new'
@@ -288,6 +289,8 @@ function wireEvents(): void {
       }
     } else if (target.dataset.runnerField) {
       void editRunner(target.dataset.runnerField, target.value).catch(error => setNotice(error, true))
+    } else if (target.dataset.modb && target instanceof HTMLInputElement) {
+      void setAutoUpdate(target.checked)
     } else if (target.dataset.mod && target instanceof HTMLInputElement) {
       const action: ModChange = JSON.parse(decodeURIComponent(target.dataset.mod))
       const checked = target.checked
@@ -638,6 +641,7 @@ async function main(): Promise<void> {
       drawRuntimeProgress()
     }),
     listen<import('./types').CoroqProgress>('coroq-progress', ({ payload }) => coroqProgressed(payload)),
+    listen<{ name: string; done: number; total: number }>('mod-progress', ({ payload }) => modProgressed(payload)),
     listen<UpdateProgress>('update-progress', ({ payload }) => {
       state.updateProgress = payload
       drawUpdateUi()
@@ -674,6 +678,7 @@ async function main(): Promise<void> {
   }, 1200)
 
   void refreshMods()
+  void autoUpdateMods()
   // Keep the Play checklist visible while recommendations load in the background.
   void refreshSetup()
 

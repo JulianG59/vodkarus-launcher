@@ -22,12 +22,18 @@ Version 1.4.0 (December 2026) is based on **[Vodka Continued](https://git.gtahub
 
 **[Coroq](https://git.gtahub.st/InternalEXE/coroq)** by InternalEXE and contributors is a separate compatibility layer under the GPL-3.0-or-later. It is not made or supported by Vodkarus, and Vodkarus is not made or supported by Coroq.
 
-Choose it above **Play** in the launcher. The launcher then downloads the official Coroq 1.5.1 release (about 450 MB, checked against a fixed SHA-256) to `%LOCALAPPDATA%\Vodkarus\coroq`.
+Choose it above **Play** in the launcher. The launcher then downloads two files to `%LOCALAPPDATA%\Vodkarus\coroq`, both checked against a fixed SHA-256: the official Coroq 1.5.1 release (about 450 MB) and the Vodkarus engine, which is built from Coroq's source with the Icarus look. Its complete source is attached to the same release.
 
-- Your saves are shared between both builds.
+- Your saves and your mods are shared between both builds. Both load the same folders, so they are always the same. ReShade beside `vodkarus.exe` works in Vodkarus only.
+- The Icarus trainer runs in both builds, with the same settings. **Insert** opens it.
 - Coroq has its own settings in its F10 menu. The graphics settings of the launcher do not apply to it, except for the console profile.
-- The Icarus trainer is part of Vodkarus and is not available in Coroq.
 - **Remove Coroq** in the menu beside Play deletes the program and its shader cache.
+
+## Mods
+
+**Mods → Find mods** lists mods from [portwatch-vi.xyz](https://portwatch-vi.xyz). The launcher downloads each one from its author's own GitHub release, checks it against GitHub's SHA-256, shows which files go where, and installs only those. It never runs an installer from a download. The pictures on the page load from GitHub too.
+
+Installed mods update themselves when the launcher starts, unless you turn that off on the same page. Settings you changed in a mod are kept, and a mod you turned off stays off. Mods are made by other people and run with full access to your PC, so only install what you trust.
 
 ---
 

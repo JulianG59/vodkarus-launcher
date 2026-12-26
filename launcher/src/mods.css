@@ -65,7 +65,7 @@
   overflow-wrap: anywhere;
 }
 .mod-source .btn { max-width: 100%; height: auto; white-space: normal; text-align: start; }
-.mod-source .btn.ghost { padding: 3px 0; font-size: 13px; color: var(--fg-muted); }
+.mod-source .btn.ghost { padding: 3px 0; min-height: 0; background: none; box-shadow: none; font-size: 13px; color: var(--fg-muted); }
 .mod-source .btn.ghost:hover { color: var(--accent); }
 .mod-source .mod-failure { color: var(--warn); }
 .mod-source .mod-current { color: var(--ok); }
@@ -95,3 +95,103 @@
   .mod-folder { align-items: flex-start; gap: 8px; }
   .mod-row, .mod-folder { padding-inline: 6px; }
 }
+.modb-tabs, .modb-chips, .modb-bar, .modb-filters { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.modb-tabs { margin-block-end: 14px; }
+.modb-tabs [aria-pressed=true], .modb-chips [aria-pressed=true] { color: #fff; background: var(--accent); box-shadow: none; }
+.modb-bar { gap: 12px; padding: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-md); }
+.modb-search { position: relative; flex: 1 1 260px; }
+.modb-search svg { position: absolute; inset-inline-start: 12px; top: 50%; width: 16px; height: 16px; translate: 0 -50%; color: var(--fg-muted); }
+.modb-search .input { width: 100%; padding-inline-start: 38px; }
+.modb-auto { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--fg-muted); cursor: pointer; }
+.modb-filters { justify-content: space-between; gap: 10px 24px; margin-block-start: 12px; }
+.modb-chips .btn { height: 28px; padding-inline: 11px; font-size: 13px; }
+.modb-chips > span { font-size: 12px; color: var(--fg-muted); margin-inline-end: 4px; }
+#modb-results { margin-block-start: 16px; }
+.modb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(270px, 100%), 1fr)); gap: 14px; }
+.modb-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  transition: border-color .15s, translate .15s;
+}
+.modb-card:hover { border-color: color-mix(in srgb, var(--accent) 65%, transparent); translate: 0 -2px; }
+.modb-card.is-installed { border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.modb-cover {
+  position: relative;
+  flex: none;
+  height: 132px;
+  overflow: hidden;
+  background: radial-gradient(120% 140% at 15% 0%, color-mix(in srgb, var(--accent) 38%, transparent), transparent 65%), var(--bg);
+}
+.modb-cover-image { width: 100%; height: 100%; object-fit: cover; }
+.modb-cover-image.is-whole { object-fit: contain; }
+.modb-tag, .modb-likes {
+  position: absolute;
+  top: 8px;
+  padding: 3px 8px;
+  border-radius: var(--r);
+  background: rgb(8 8 12 / 78%);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+}
+.modb-tag { inset-inline-start: 8px; }
+.modb-likes { inset-inline-end: 8px; }
+.modb-body { display: flex; flex: 1; flex-direction: column; gap: 10px; padding: 12px 12px 0; }
+.modb-title { display: flex; gap: 10px; align-items: center; }
+.modb-title > div { min-width: 0; }
+.modb-title h3, .modb-title p { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.modb-title h3 { font-size: 15px; line-height: 1.3; }
+.modb-title p, .modb-facts { font-size: 12px; color: var(--fg-muted); }
+.modb-logo {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--accent) 30%, var(--bg));
+  font-size: 18px;
+  font-weight: 700;
+}
+.modb-logo-image { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.modb-summary {
+  display: -webkit-box;
+  height: 5.6em;
+  margin: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.4;
+  color: var(--fg-muted);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+.modb-card .mod-failure { margin: 0; font-size: 12px; color: var(--warn); overflow-wrap: anywhere; }
+.modb-facts { display: flex; flex-wrap: wrap; gap: 2px 12px; margin: auto 0 0; }
+.modb-buttons { display: flex; gap: 6px; align-items: center; padding: 12px; }
+.modb-buttons > :first-child { flex: 1; justify-content: center; }
+.modb-ok { display: flex; align-items: center; gap: 6px; height: 32px; font-size: 13px; font-weight: 600; color: var(--ok); }
+.modb-ok svg { width: 16px; height: 16px; }
+.modb-more { width: 100%; margin-block-start: 14px; }
+.modb-foot { margin-block-start: 18px; font-size: 12px; color: var(--fg-muted); }
+.modb-foot p { margin: 0 0 6px; }
+@media (prefers-reduced-motion: reduce) {
+  .modb-card { transition: none; }
+  .modb-card:hover { translate: none; }
+}
+.modb-progress { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.modb-files { list-style: none; margin: 10px 0; padding: 8px 10px; max-height: 240px; overflow: auto; background: var(--surface); border-radius: var(--r); font-size: 12px; text-align: left; }
+.modb-files li { display: flex; justify-content: space-between; gap: 12px; padding: 2px 0; overflow-wrap: anywhere; }
+.modb-files small { color: var(--warn); flex-shrink: 0; }
+.modb-choice { display: grid; gap: 6px; max-height: 320px; overflow: auto; }
+.modb-choice label { display: flex; gap: 10px; align-items: center; padding: 8px 10px; background: var(--surface); border-radius: var(--r); cursor: pointer; overflow-wrap: anywhere; }
+.modb-choice small { margin-inline-start: auto; flex-shrink: 0; color: var(--fg-muted); }
+.mods-page .side-card > .btn + .btn { margin-block-start: 8px; }

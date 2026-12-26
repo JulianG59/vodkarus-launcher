@@ -116,13 +116,8 @@ pub(super) fn turn_off(config: &Config) -> Result<()> {
 pub(super) fn turn_on(config: &Config, fetch: impl Fn(&Package) -> Result<Vec<u8>>) -> Result<()> {
     let dir = runner(config)?;
     let had_vise = vise_root(config)?.is_some();
-    if !had_vise && !dir.join(MARK).exists() {
-        for name in [PROXY, PROXY_OFF, PROXY_DISABLED] {
-            ensure!(
-                metadata(&dir.join(name))?.is_none(),
-                "Another mod loader already uses xinput1_4.dll. Remove it first."
-            );
-        }
+    if !had_vise {
+        check_free(dir)?;
     }
     let had_plugin = had_vise && plugin(&installed(config)?).is_some();
     // Have everything before the first change.
@@ -130,24 +125,7 @@ pub(super) fn turn_on(config: &Config, fetch: impl Fn(&Package) -> Result<Vec<u8
     let quit = if had_plugin { None } else { Some(fetch(&NATIVE_QUIT)?) };
 
     if let Some(bundle) = bundle {
-        let mut zip = zip::ZipArchive::new(Cursor::new(bundle))?;
-        let mut read = |name: &str| entry(&mut zip, &format!("{VISE_ROOT}/{name}"));
-        let files = VISE_FILES
-            .iter()
-            .map(|name| Ok((*name, read(name)?)))
-            .collect::<Result<Vec<_>>>()?;
-        let loader = read(PROXY)?;
-        write(&dir.join(MARK), b"VISE was installed by Vodkarus for Quit Game.\r\n")?;
-        if metadata(&dir.join("vise.ini"))?.is_none() {
-            write(&dir.join("vise.ini"), VISE_INI.as_bytes())?;
-        }
-        // The title loads VISE through this file, so it stays parked until the end.
-        write(&dir.join(PROXY_OFF), &loader)?;
-        for (name, bytes) in files {
-            let path = name.split('/').fold(dir.to_owned(), |path, part| path.join(part));
-            create_dir(path.parent().context("Missing parent folder")?)?;
-            write(&path, &bytes)?;
-        }
+        unpack_vise(dir, bundle)?;
     }
     if let Some(quit) = quit {
         let mut zip = zip::ZipArchive::new(Cursor::new(quit))?;
@@ -172,7 +150,88 @@ pub(super) fn turn_on(config: &Config, fetch: impl Fn(&Package) -> Result<Vec<u8
     Ok(())
 }
 
-fn entry(zip: &mut zip::ZipArchive<Cursor<Vec<u8>>>, name: &str) -> Result<Vec<u8>> {
+fn check_free(dir: &Path) -> Result<()> {
+    if !dir.join(MARK).exists() {
+        for name in [PROXY, PROXY_OFF, PROXY_DISABLED] {
+            ensure!(
+                metadata(&dir.join(name))?.is_none(),
+                "Another mod loader already uses xinput1_4.dll. Remove it first."
+            );
+        }
+    }
+    Ok(())
+}
+
+fn unpack_vise(dir: &Path, bundle: Vec<u8>) -> Result<()> {
+    let mut zip = zip::ZipArchive::new(Cursor::new(bundle))?;
+    let mut read = |name: &str| entry(&mut zip, &format!("{VISE_ROOT}/{name}"));
+    let files = VISE_FILES
+        .iter()
+        .map(|name| Ok((*name, read(name)?)))
+        .collect::<Result<Vec<_>>>()?;
+    let loader = read(PROXY)?;
+    write(&dir.join(MARK), b"VISE was installed by Vodkarus for Quit Game.\r\n")?;
+    if metadata(&dir.join("vise.ini"))?.is_none() {
+        write(&dir.join("vise.ini"), VISE_INI.as_bytes())?;
+    }
+    // The title loads VISE through this file, so it stays parked until the end.
+    write(&dir.join(PROXY_OFF), &loader)?;
+    for (name, bytes) in files {
+        let path = name.split('/').fold(dir.to_owned(), |path, part| path.join(part));
+        create_dir(path.parent().context("Missing parent folder")?)?;
+        write(&path, &bytes)?;
+    }
+    Ok(())
+}
+
+const LUAU: &str = "vise-luau.asi";
+
+/// What a mod for VISE still needs here. Never touches a VISE of the player's own.
+pub(super) fn vise_missing(config: &Config, scripts: bool) -> Result<bool> {
+    let Some(vise) = vise(config, &mut Vec::new())? else { return Ok(true) };
+    let luau = vise.plugins.iter().any(|p| p.name.eq_ignore_ascii_case(LUAU));
+    Ok(scripts && !luau && vise.dir.join(MARK).exists())
+}
+
+/// For mods from the browser that run on VISE.
+pub(super) fn add_vise(config: &Config, scripts: bool) -> Result<()> {
+    if vise_missing(config, scripts)? {
+        add_vise_from(config, scripts, fetch)?;
+    }
+    // Quit Game may have turned it off again.
+    let vise = installed(config)?;
+    if !vise.enabled && vise.dir.join(MARK).exists() {
+        set_vise_enabled(config, true)?;
+    }
+    Ok(())
+}
+
+fn add_vise_from(config: &Config, scripts: bool, fetch: impl Fn(&Package) -> Result<Vec<u8>>) -> Result<()> {
+    let dir = runner(config)?;
+    let had_vise = vise_root(config)?.is_some();
+    if !had_vise {
+        check_free(dir)?;
+    }
+    let bundle = fetch(&VISE)?;
+    let luau = if scripts {
+        let mut zip = zip::ZipArchive::new(Cursor::new(&bundle[..]))?;
+        Some(entry(&mut zip, &format!("{VISE_ROOT}/plugins/{LUAU}"))?)
+    } else {
+        None
+    };
+    if !had_vise {
+        unpack_vise(dir, bundle)?;
+        set_vise_enabled(config, true)?;
+    }
+    if let Some(luau) = luau {
+        let folder = vise_config(dir)?.plugins;
+        create_dir(&folder)?;
+        write(&folder.join(LUAU), &luau)?;
+    }
+    Ok(())
+}
+
+fn entry(zip: &mut zip::ZipArchive<impl Read + io::Seek>, name: &str) -> Result<Vec<u8>> {
     const LIMIT: u64 = 16 * 1024 * 1024;
     let file = zip.by_name(name).with_context(|| format!("The download is missing {name}"))?;
     let mut bytes = Vec::new();

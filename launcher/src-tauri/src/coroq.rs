@@ -1,5 +1,9 @@
 //! Coroq as a second build to play with. It is a separate program with its own
-//! settings, shader cache and logs. Only the saves are shared with Vodkarus.
+//! settings, shader cache and logs. The saves, the mods and the Icarus trainer
+//! are shared with Vodkarus.
+//!
+//! The graphics files come from Coroq's own release. The engine that runs is
+//! the Vodkarus build of Coroq's source, published with the Vodkarus release.
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -26,7 +30,17 @@ const SHA256: &str = "07a459f5ff1178980f0df920d78e66fa2591e2ed7efe9b5347599a7721
 const DOWNLOAD_SIZE: u64 = 449_906_638;
 /// More than twice what the build unpacks to today.
 const MAX_UNPACKED: u64 = 2 * 1024 * 1024 * 1024;
-const ENGINE: &str = "coroq-engine.exe";
+/// What the Vodkarus build replaces.
+const ORIGINAL: &str = "coroq-engine.exe";
+const ENGINE: &str = "vodkarus-engine.exe";
+/// Names the archive the engine came from, so that a new one replaces it.
+const ENGINE_MARK: &str = "vodkarus-engine.txt";
+const ENGINE_URL: &str = "https://github.com/JulianG59/vodkarus-launcher/releases/download/v1.5.0/vodkarus-engine-1.5.1.zip";
+const ENGINE_SHA256: &str = "7743723cb9d8029bcc3ff9b32cd1fa801db34fa43a13eb8153eceb7a071f1938";
+const ENGINE_SIZE: u64 = 21_878_428;
+const MAX_ENGINE: u64 = 512 * 1024 * 1024;
+/// Starts the trainer and loads the mods. Empty in builds without it.
+const HOST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/vodkarus_host.dll"));
 /// The player chose Restart in F10. The launcher starts the game again.
 pub(crate) const RESTART: i32 = 3011;
 
@@ -48,11 +62,27 @@ impl Home {
         self.builds().join(VERSION).join("native")
     }
 
-    fn installed(&self) -> bool {
+    fn files_installed(&self) -> bool {
         let native = self.native();
-        [ENGINE, "manifest/pipelines-series-x.cqm", "manifest/pipelines-series-s.cqm"]
+        [ORIGINAL, "manifest/pipelines-series-x.cqm", "manifest/pipelines-series-s.cqm"]
             .iter()
             .all(|file| native.join(file).is_file())
+    }
+
+    fn engine_installed(&self) -> bool {
+        let native = self.native();
+        native.join(ENGINE).is_file()
+            && fs::read_to_string(native.join(ENGINE_MARK)).is_ok_and(|mark| mark == ENGINE_SHA256)
+    }
+
+    fn installed(&self) -> bool {
+        self.files_installed() && self.engine_installed()
+    }
+
+    /// What a download would fetch now.
+    fn missing_size(&self) -> u64 {
+        let files = if self.files_installed() { 0 } else { DOWNLOAD_SIZE };
+        if self.engine_installed() { files } else { files + ENGINE_SIZE }
     }
 
     fn log(&self) -> PathBuf {
@@ -64,7 +94,7 @@ impl Home {
             available: true,
             installed: self.installed(),
             version: VERSION,
-            download_size: DOWNLOAD_SIZE,
+            download_size: self.missing_size(),
         }
     }
 }
@@ -113,6 +143,18 @@ fn link_saves(_: &Path, _: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Written before each start, so it always belongs to this launcher.
+fn place_host(home: &Home) -> Result<PathBuf> {
+    let path = home.0.join("vodkarus_host.dll");
+    if fs::read(&path).is_ok_and(|bytes| bytes == HOST) {
+        return Ok(path);
+    }
+    let mut file = tempfile::NamedTempFile::new_in(&home.0)?;
+    std::io::Write::write_all(&mut file, HOST)?;
+    file.persist(&path).with_context(|| format!("Writing {}", path.display()))?;
+    Ok(path)
+}
+
 /// The engine itself, not Coroq's launcher, so that Stop reaches the game.
 pub(crate) fn play(config: &Config) -> Result<Command> {
     command(&Home::new()?, config)
@@ -150,6 +192,8 @@ fn command(home: &Home, config: &Config) -> Result<Command> {
         // Errors come back through the launcher instead of a message box. With
         // this set, Coroq leaves save copies at exit to its own launcher.
         .env("COROQ_LAUNCHER", "1")
+        // The look of the trainer and the launcher.
+        .env("COROQ_LAUNCHER_DARK", "1")
         .env("COROQ_SAVE_HISTORY", "0")
         .env("COROQ_LAUNCHER_RELAUNCHES", "1")
         .env("COROQ_ALLOCATOR", "auto")
@@ -164,6 +208,16 @@ fn command(home: &Home, config: &Config) -> Result<Command> {
         .stderr(std::process::Stdio::piped());
     if config.language != "auto" {
         game.env("COROQ_LANGUAGE", &config.language);
+    }
+    if !HOST.is_empty() {
+        let root = config.paths.larp_exe.parent().context("Missing Vodkarus folder")?;
+        game.env("COROQ_LOAD_DLLS", place_host(home)?).env("VODKARUS_HOME", root);
+        // The same switches as for Vodkarus itself (process/environment.rs).
+        if config.launch.disable_native_mods {
+            game.env("LARP_NO_MODS", "1");
+        } else if let Ok(Some(dir)) = crate::mods::extra_dir(config) {
+            game.env("LARP_MODS_DIR", dir);
+        }
     }
     Ok(game)
 }
@@ -236,10 +290,39 @@ fn unpack(
     Ok(())
 }
 
+fn install_engine(archive: impl std::io::Read + std::io::Seek, native: &Path) -> Result<()> {
+    let mut archive = zip::ZipArchive::new(archive).context("Opening the engine archive")?;
+    let entry = archive.by_name(ENGINE).context("The engine download is incomplete")?;
+    let mut file = tempfile::NamedTempFile::new_in(native)?;
+    let bytes = std::io::copy(&mut std::io::Read::take(entry, MAX_ENGINE + 1), &mut file)?;
+    ensure!(bytes <= MAX_ENGINE, "The engine is too large");
+    file.persist(native.join(ENGINE)).context("Installing the engine. Close the game and try again.")?;
+    fs::write(native.join(ENGINE_MARK), ENGINE_SHA256)?;
+    Ok(())
+}
+
 fn install(app: &AppHandle, home: &Home, batch: &runtimes::InstallBatch) -> Result<()> {
-    if home.installed() {
-        return Ok(());
+    if !home.files_installed() {
+        install_files(app, home, batch)?;
     }
+    if !home.engine_installed() {
+        let archive = runtimes::fetch(
+            |done, total| {
+                let _ = app.emit("coroq-progress", Progress { installing: false, done, total: total.or(Some(ENGINE_SIZE)) });
+            },
+            "Vodkarus engine",
+            &home.builds(),
+            ENGINE_URL,
+            ENGINE_SHA256,
+            batch,
+        )?;
+        install_engine(archive, &home.native())?;
+    }
+    ensure!(home.installed(), "The Coroq download is incomplete");
+    Ok(())
+}
+
+fn install_files(app: &AppHandle, home: &Home, batch: &runtimes::InstallBatch) -> Result<()> {
     let builds = home.builds();
     fs::create_dir_all(&builds)?;
     clear_builds(&builds)?;
@@ -267,7 +350,6 @@ fn install(app: &AppHandle, home: &Home, batch: &runtimes::InstallBatch) -> Resu
         }
         std::thread::sleep(Duration::from_millis(250));
     }
-    ensure!(home.installed(), "The Coroq download is incomplete");
     Ok(())
 }
 
@@ -296,7 +378,7 @@ impl Download {
 #[tauri::command]
 pub(crate) fn coroq_status() -> Status {
     Home::new().map_or(
-        Status { available: false, installed: false, version: VERSION, download_size: DOWNLOAD_SIZE },
+        Status { available: false, installed: false, version: VERSION, download_size: DOWNLOAD_SIZE + ENGINE_SIZE },
         |home| home.status(),
     )
 }
@@ -373,6 +455,7 @@ mod tests {
         config.launch.console = "series-x".into();
         config.paths.game_dir = temp.path().join("Game & Co");
         config.paths.data_dir = temp.path().join("data");
+        config.paths.larp_exe = temp.path().join("vodkarus").join("vodkarus.exe");
         (temp, home, config)
     }
 
@@ -385,6 +468,8 @@ mod tests {
         ]);
         let batch = runtimes::InstallBatch::new(false);
         unpack(files, &home.builds().join(VERSION), &batch, |_, _| {}).unwrap();
+        assert!(home.files_installed() && !home.installed());
+        install_engine(archive(&[(ENGINE, "ours")]), &home.native()).unwrap();
     }
 
     #[test]
@@ -411,6 +496,38 @@ mod tests {
         command(&home, &moved).unwrap();
         assert_eq!(fs::read_dir(own.join("saves")).unwrap().count(), 0);
         assert_eq!(fs::read_to_string(real.join("slot")).unwrap(), "kept");
+    }
+
+    #[test]
+    fn a_new_engine_is_fetched_without_the_rest() {
+        let (_temp, home, _) = fixture();
+        assert_eq!(home.missing_size(), DOWNLOAD_SIZE + ENGINE_SIZE);
+        unpacked(&home);
+        assert_eq!(home.missing_size(), 0);
+        fs::write(home.native().join(ENGINE_MARK), "an older one").unwrap();
+        assert!(!home.installed());
+        assert_eq!(home.missing_size(), ENGINE_SIZE);
+        assert!(install_engine(archive(&[("other.exe", "")]), &home.native()).is_err());
+        assert!(!home.installed());
+    }
+
+    #[test]
+    fn mods_come_from_the_vodkarus_folder() {
+        let (_temp, home, mut config) = fixture();
+        unpacked(&home);
+        let env = |config: &Config, name: &str| {
+            let game = command(&home, config).unwrap();
+            game.get_envs().find(|(key, _)| *key == name).and_then(|(_, value)| value).map(ToOwned::to_owned)
+        };
+        if HOST.is_empty() {
+            assert_eq!(env(&config, "COROQ_LOAD_DLLS"), None);
+            return;
+        }
+        assert_eq!(fs::read(env(&config, "COROQ_LOAD_DLLS").unwrap()).unwrap(), HOST);
+        assert_eq!(env(&config, "VODKARUS_HOME").unwrap(), config.paths.larp_exe.parent().unwrap());
+        assert_eq!(env(&config, "LARP_NO_MODS"), None);
+        config.launch.disable_native_mods = true;
+        assert_eq!(env(&config, "LARP_NO_MODS").unwrap(), "1");
     }
 
     #[test]

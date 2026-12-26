@@ -574,7 +574,16 @@ namespace shvi::core
                 return;
             if (!InImageText(img, lockFn) || !InImageText(img, unlockFn) || !InImageText(img, seatW))
                 return;
-            if (!MatchBytes(lockFn, kLockPat, sizeof(kLockPat) / sizeof(kLockPat[0])) ||
+            // Coroq puts its own lock in place of the title's: the same rules, another start.
+            static constexpr int16_t kJumpPat[]     = { 0xE9 };
+            static constexpr int16_t kJumpFarPat[]  = { 0xFF,0x25,0x00,0x00,0x00,0x00 };
+            static constexpr int16_t kJumpRaxPat[]  = { 0x48,0xB8,-1,-1,-1,-1,-1,-1,-1,-1,0xFF,0xE0 };
+            const bool lockKnown =
+                MatchBytes(lockFn, kLockPat, sizeof(kLockPat) / sizeof(kLockPat[0])) ||
+                MatchBytes(lockFn, kJumpPat, sizeof(kJumpPat) / sizeof(kJumpPat[0])) ||
+                MatchBytes(lockFn, kJumpFarPat, sizeof(kJumpFarPat) / sizeof(kJumpFarPat[0])) ||
+                MatchBytes(lockFn, kJumpRaxPat, sizeof(kJumpRaxPat) / sizeof(kJumpRaxPat[0]));
+            if (!lockKnown ||
                 !MatchBytes(unlockFn, kUnlockPat, sizeof(kUnlockPat) / sizeof(kUnlockPat[0])) ||
                 !MatchBytes(seatW, kSeatWPat, sizeof(kSeatWPat) / sizeof(kSeatWPat[0])))
                 return;

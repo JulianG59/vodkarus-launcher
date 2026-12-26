@@ -68,7 +68,19 @@ fn limit_imports_to_system32() {
     }
 }
 
+/// The DLL that brings the trainer and the mods into Coroq. Releases set the
+/// variable (scripts/build-release.ps1). Without it, Coroq runs without them.
+fn embed_host() {
+    println!("cargo:rerun-if-env-changed=VODKARUS_HOST_DLL");
+    let bytes = env::var("VODKARUS_HOST_DLL").ok().filter(|path| !path.is_empty()).map_or_else(Vec::new, |path| {
+        println!("cargo:rerun-if-changed={path}");
+        fs::read(&path).unwrap_or_else(|error| panic!("{path}: {error}"))
+    });
+    fs::write(PathBuf::from(env::var("OUT_DIR").unwrap()).join("vodkarus_host.dll"), bytes).unwrap();
+}
+
 fn main() {
+    embed_host();
     println!("cargo:rerun-if-changed=icons/icon.ico");
     println!("cargo:rerun-if-changed=icons/icon.png");
     // Release identity checked by scripts/build-release.ps1 (see apps/larp/build.rs).

@@ -252,6 +252,7 @@ dependencies = [
  "memchr",
  "mimalloc",
  "tracing",
+ "vodkarus-mods",
  "vodkarus-trainer",
  "walkdir",
 ]
@@ -811,6 +812,18 @@ name = "valuable"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
+
+[[package]]
+name = "vodkarus-host"
+version = "0.1.0"
+dependencies = [
+ "vodkarus-mods",
+ "vodkarus-trainer",
+]
+
+[[package]]
+name = "vodkarus-mods"
+version = "0.1.0"
 
 [[package]]
 name = "vodkarus-trainer"

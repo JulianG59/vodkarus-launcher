@@ -1,0 +1,15 @@
+[package]
+name = "vodkarus-host"
+description = "Brings the Vodkarus mods folder and the Icarus trainer into Coroq through its script hook"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+name = "vodkarus_host"
+crate-type = ["cdylib"]
+
+[dependencies]
+vodkarus-mods = { path = "../../crates/vodkarus-mods" }
+vodkarus-trainer = { path = "../../crates/vodkarus-trainer" }

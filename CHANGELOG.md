@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.5.0 - Mods page, and Icarus in Coroq
+
+Keep your shader cache: the Vodkarus shaders are unchanged.
+
+- Added **Find mods** to the Mods page, with the picture and logo of every mod: search, install, update and remove mods without leaving the launcher. Downloads are checked, and every file is shown before it is installed.
+- Installed mods update themselves when the launcher starts. This can be turned off.
+- Vodkarus and Coroq now load the same mods and VISE plugins from the same folders.
+- The Icarus trainer now runs in Coroq too, with the same settings.
+- Coroq now has the Icarus look: F10 menu, performance panel and start screen. Its advanced panel moved from Insert to F6, because Insert opens the trainer.
+- Coroq downloads one more file for this, once.
+
 ## 1.4.0 - Coroq as a second build
 
 Keep your shader cache: the Vodkarus shaders are unchanged.

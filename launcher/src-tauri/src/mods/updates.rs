@@ -75,6 +75,31 @@ pub fn list_with_sources(base: &Path, config: &Config) -> ModList {
     list
 }
 
+/// For the mod browser: a plain `owner/repo` on GitHub.
+pub(super) fn github_repo(repo: &str) -> bool {
+    releases::normalize_repo(repo).is_ok_and(|name| name == repo && !name.contains(':'))
+}
+
+pub(super) fn latest_release(repo: &str) -> Result<Vec<u8>> {
+    releases::latest(repo)
+}
+
+/// The mod browser knows where its files came from. `None` forgets them.
+pub(super) fn record(base: &Path, files: &[PathBuf], source: Option<(&str, &str)>) -> Result<()> {
+    let mut records = load(base)?;
+    for file in files {
+        match source {
+            Some((repo, version)) => {
+                records.insert(file.clone(), Source { repo: repo.into(), version: version.into() });
+            }
+            None => {
+                records.remove(file);
+            }
+        }
+    }
+    save(base, &records)
+}
+
 fn link(
     base: &Path,
     config: &Config,

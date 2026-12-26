@@ -117,6 +117,11 @@ fn status(code: u16, limited: bool) -> Result<(), Failure> {
 }
 
 pub(super) fn latest_tag(repo: &str) -> Result<String> {
+    parse_tag(&latest(repo)?)
+}
+
+/// The latest stable release of a repository, as its host describes it.
+pub(super) fn latest(repo: &str) -> Result<Vec<u8>> {
     // Revalidate even a hand-edited registry. No mirror, redirects, or retries.
     let repo = repository(repo)?;
     let response = Client::builder()
@@ -147,7 +152,8 @@ pub(super) fn latest_tag(repo: &str) -> Result<String> {
                 UNREACHABLE
             })
         })?;
-    parse_tag(&bytes)
+    ensure!(bytes.len() as u64 <= MAX_METADATA_BYTES, MALFORMED);
+    Ok(bytes)
 }
 
 fn parse_tag(bytes: &[u8]) -> Result<String> {

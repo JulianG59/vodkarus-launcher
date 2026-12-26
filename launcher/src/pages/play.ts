@@ -220,7 +220,8 @@ export function updateHomeFacts(): void {
     [t('Game build'), 'Coroq ' + state.coroq!.version],
     [t('Settings'), t('In its own menu')],
     [t('Saves'), t('Shared with Vodkarus')],
-    [t('Icarus trainer'), t('Only in Vodkarus')],
+    [t('Mods'), t('Shared with Vodkarus')],
+    [t('Icarus trainer'), t('Shared with Vodkarus')],
   ] : [
     [t('Graphics'), [profile, upscaling].join(listSeparator())],
     [t('Display'), [output, ...(settingValue('hdr') === 'on' ? ['HDR'] : [])].join(listSeparator())],

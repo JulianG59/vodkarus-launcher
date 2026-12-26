@@ -1012,6 +1012,7 @@ fn setup_launcher(app: &AppHandle) -> Result<()> {
     let base = platform::base_dir(&shortcut::launcher_path(app)?, || Ok(app.path().app_config_dir()?))?;
     app.manage(Launcher::new(base));
     app.manage(coroq::Download::default());
+    app.manage(mods::browse::Work::default());
     instance::enter(app)?;
     if platform::UPDATES { updater::cleanup_old_launcher(); }
     let play = std::env::args_os().nth(1).is_some_and(|arg| arg == quick_play::ARG);
@@ -1115,6 +1116,15 @@ fn main() {
             cancel_runtime_batch,
             install_runtimes,
             coroq::coroq_status,
+            mods::browse::browse_mods,
+            mods::browse::mod_offer,
+            mods::browse::review_mod,
+            mods::browse::install_mod,
+            mods::browse::remove_mod,
+            mods::browse::cancel_mod_download,
+            mods::browse::set_mod_auto_update,
+            mods::browse::update_mods,
+            mods::browse::open_mod_page,
             coroq::install_coroq,
             coroq::cancel_coroq,
             coroq::remove_coroq,

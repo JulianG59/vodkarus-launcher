@@ -779,6 +779,7 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
     return
   }
   if (name.startsWith('profile-')) return runProfileAction(name)
+  if (name.startsWith('modb-')) return runModAction(name, triggerBtn)
   switch (name) {
     case 'mods-refresh':
     case 'mods-link':

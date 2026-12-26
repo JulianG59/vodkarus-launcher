@@ -12,7 +12,7 @@ export const statements = modules.flatMap(file => [...file.statements])
 
 // Fixtures play Vodkarus unless they supply the other build themselves.
 const withoutCoroq = `for (const [name, value] of [['coroqSelected', false], ['coroqMissing', false], ['coroqActivity', ''],
-  ['refreshCoroq'], ['updateBuildPicker'], ['coroqProgressed']]) globalThis[name] ??= () => value\n`
+  ['refreshCoroq'], ['updateBuildPicker'], ['coroqProgressed'], ['autoUpdateMods'], ['modProgressed'], ['setAutoUpdate']]) globalThis[name] ??= () => value\n`
 
 // The VM fixtures supply both mutable state and redraw callbacks on their global object.
 export function launcherScript(source) {

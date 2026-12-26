@@ -15,6 +15,8 @@ import { flushPendingWrites } from '../flush'
 import { t as profileText } from '../i18n'
 import type { Config } from '../types'
 import type { ModProfiles } from '../mods'
+import { renderModTabs } from '../mod-browser'
+import { autoUpdateMods, renderBrowserPane, runBrowserAction, wireBrowser } from './mod-browser'
 
 function modsLocked(): boolean {
   return profileEditBlocked()
@@ -160,8 +162,11 @@ async function chooseModFolder(clear: boolean): Promise<void> {
 const checks: ModChecks = new Map()
 let progress = ''
 
+let browsing = true
+
 function renderModsPage(): string {
-  return renderMods(state.mods, state.config.paths.modsDir, state.config.launch.disableNativeMods, modsLocked(), { checks, progress })
+  if (browsing) return `<div class="mods-page">${renderModTabs(true)}${renderBrowserPane()}</div>`
+  return renderModTabs(false) + renderMods(state.mods, state.config.paths.modsDir, state.config.launch.disableNativeMods, modsLocked(), { checks, progress })
 }
 
 function repositoryDialog(path: string, source?: ModSource | null): Promise<{ repo: string | null; version: string } | undefined> {
@@ -222,6 +227,12 @@ async function checkUpdates(): Promise<void> {
   await Promise.all([worker(), worker(), worker()])
 }
 
+function mounted(): void {
+  if (!browsing) { wireModKeys(); return }
+  wireBrowser()
+  void autoUpdateMods()
+}
+
 function wireModKeys(): void {
   for (const row of document.querySelectorAll<HTMLElement>('.mods-page .mod-row')) {
     row.onkeydown = event => {
@@ -239,11 +250,17 @@ function wireModKeys(): void {
 }
 
 const modsPage: Page = {
-  render: renderModsPage, restoreFocus: true, mounted: wireModKeys,
+  render: renderModsPage, restoreFocus: true, mounted,
 }
 
 async function runModAction(name: string, triggerBtn?: HTMLButtonElement): Promise<void> {
   const path = triggerBtn?.dataset.path
+  if (name === 'modb-tab-browse' || name === 'modb-tab-files') {
+    browsing = name === 'modb-tab-browse'
+    views.renderPane('Mods')
+    return
+  }
+  if (name.startsWith('modb-')) return runBrowserAction(name, triggerBtn)
   switch (name) {
     case 'mods-link': {
       if (!path || modsLocked()) return
