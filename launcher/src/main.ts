@@ -25,6 +25,7 @@ import { autoUpdateMods, modProgressed, setAutoUpdate } from './pages/mod-browse
 import { setQuitGame } from './pages/quit-game'
 import { setFixedPages, setPlayPage } from './long-page'
 import { setKeepNews, startNews } from './whats-new'
+import { askForReports, reportCrash, setCrashReports } from './reports'
 import {
   ingestLogMetrics,
   resetLiveMetrics,
@@ -90,6 +91,7 @@ import {
   updateTopbarLiveChip,
 } from './shell'
 import { editProfile, profileEditBlocked, showProfileEditor } from './profiles'
+import { ShaderStats } from './shaderStats'
 import { state } from './state'
 import { createRuntimeAuto } from './runtime-auto'
 import {
@@ -313,6 +315,10 @@ function wireEvents(): void {
       else syncSettingsCounts()
     } else if (target.dataset.launcher === 'clearNews' && target instanceof HTMLInputElement) {
       setKeepNews(!target.checked)
+      if (state.changedOnly) drawSettingsTabContent()
+      else syncSettingsCounts()
+    } else if (target.dataset.launcher === 'crashReports' && target instanceof HTMLInputElement) {
+      setCrashReports(target.checked)
       if (state.changedOnly) drawSettingsTabContent()
       else syncSettingsCounts()
     } else if (target.dataset.launcher === 'quitGame' && target instanceof HTMLInputElement) {
@@ -576,11 +582,17 @@ async function refreshSetup(): Promise<void> {
 
 function handleProcessStatus(payload: DiagnosticStatus): void {
   const wasActive = !!state.process?.active
+  const wasPreparing = !!state.process?.preparing
   state.process = payload
   if (wasActive !== state.process.active) renderPane('Mods')
   if (state.process.active && !wasActive) {
     resetLiveMetrics(state.process.kind)
     if (state.process.kind === 'shaders') beginPreparation()
+  }
+  // Native prepared shaders first: each part has its own clock.
+  if (state.process.active && wasPreparing !== !!state.process.preparing) {
+    resetLiveMetrics(state.process.kind)
+    state.shaderStats = new ShaderStats()
   }
   const autoPlay = wasActive && !state.process.active && state.process.kind === 'shaders' && finishPreparation()
   // After finishPreparation, so the page sees whether shaders are now ready.
@@ -606,6 +618,7 @@ function handleProcessStatus(payload: DiagnosticStatus): void {
   if (state.firstRunPending && wasActive !== state.process.active) firstRunProcessChanged()
   updateChrome()
   if (autoPlay) void launchProcess('play')
+  else if (wasActive) void reportCrash(payload)
 }
 
 async function main(): Promise<void> {
@@ -666,6 +679,7 @@ async function main(): Promise<void> {
   const repair = state.boot.platform?.messages.find(([id]) => id === 'repairInstall' || id === 'repairPaths' || id === 'coreConflict')
   if (repair && !state.boot.notice) setNotice(repair[1], true)
   deliverStartupStatus(state.boot.startupStatus)
+  askForReports()
 
   void refreshReady()
   void refreshBuilds()

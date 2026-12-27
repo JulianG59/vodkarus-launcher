@@ -665,6 +665,10 @@ trait Source: Send {
     fn pad_is_playstation(&self, _slot: usize) -> bool {
         false
     }
+    /// Whether the host backend can drive trigger motors on compatible pads.
+    fn trigger_rumble(&self) -> bool {
+        false
+    }
     /// Overlay the script after sampling host activity. Report its own B even during overlap.
     fn apply_script(&mut self, _slot_zero: &mut Option<PadState>) -> bool {
         false
@@ -1980,7 +1984,10 @@ impl PadAside {
 #[test]
 fn the_motors_stop_for_the_keyboard_and_come_back_with_the_pad() {
     let mut aside = PadAside::default();
-    let (first, newest) = (Motors(0x1_0000_1234), Motors(0x1_ffff_0000));
+    let (first, newest) = (
+        Feedback::default().motors(0, 0x1234),
+        Feedback::default().motors(0xffff, 0),
+    );
     assert_eq!(aside.request(false, Some(first)), Some(first));
     assert_eq!(aside.request(false, None), None);
     // The keyboard takes over: one stop, then nothing while the title asks.
@@ -2050,16 +2057,15 @@ fn follow_pad_in_use(
             }
         }
         Some(LastInput::PlayStationPad) => {
-            let mut kept: Vec<_> =
-                targets.iter().copied().filter(|target| !matches!(*target, MotorTarget::Host(slot) if other(slot))).collect();
-            if kept.is_empty() {
-                kept.extend(hid.map(MotorTarget::Hid));
-            }
-            if kept.is_empty() {
-                kept.extend((0..PADS).find(|&slot| pads[slot].is_some() && ps_slots[slot]).map(MotorTarget::Host));
-            }
-            if !kept.is_empty() {
-                *targets = kept;
+            let keep = |target: &MotorTarget| !matches!(*target, MotorTarget::Host(slot) if other(slot));
+            if targets.iter().any(keep) {
+                targets.retain(keep);
+            } else if let Some(id) = hid {
+                targets.clear();
+                targets.push(MotorTarget::Hid(id));
+            } else if let Some(slot) = (0..PADS).find(|&slot| pads[slot].is_some() && ps_slots[slot]) {
+                targets.clear();
+                targets.push(MotorTarget::Host(slot));
             }
         }
         _ => {}
@@ -2098,6 +2104,29 @@ fn only_the_pad_in_hand_vibrates() {
     let mut targets = vec![Hid(7)];
     follow_pad_in_use(&mut targets, pad, &pads, &ps_slots, Some(7));
     assert_eq!(targets, [Hid(7)]);
+}
+
+#[test]
+fn following_the_playstation_pad_reuses_storage_and_keeps_the_pick_if_gone() {
+    use MotorTarget::{Hid, Host};
+    let mut pads = [None; PADS];
+    pads[0] = Some(PadState::default());
+    let mut ps_slots = [false; PADS];
+    let last = Some(LastInput::PlayStationPad);
+    let mut targets = vec![Host(0), Hid(1), Hid(2)];
+    let storage = targets.as_ptr();
+    follow_pad_in_use(&mut targets, last, &pads, &ps_slots, None);
+    assert_eq!(targets, [Hid(1), Hid(2)]);
+    assert_eq!(targets.as_ptr(), storage);
+    targets.clear();
+    targets.push(Host(0));
+    follow_pad_in_use(&mut targets, last, &pads, &ps_slots, None);
+    assert_eq!(targets, [Host(0)]);
+    pads[1] = Some(PadState::default());
+    ps_slots[1] = true;
+    follow_pad_in_use(&mut targets, last, &pads, &ps_slots, None);
+    assert_eq!(targets, [Host(1)]);
+    assert_eq!(targets.as_ptr(), storage);
 }
 
 #[test]
@@ -2775,7 +2804,7 @@ fn kind(index: usize) -> u32 {
 }
 
 impl Device {
-    fn new(index: usize) -> Device {
+    fn new(index: usize, trigger_rumble: bool) -> Device {
         let mut id = [0; 32];
         id[..4].copy_from_slice(b"larp");
         id[31] = index as u8 + 1;
@@ -2784,11 +2813,10 @@ impl Device {
             id,
             root_id: id,
             supported_input: kind(index),
-            // Low and high frequency, plus the trigger motors when the
-            // DualSense hooks are on (their levels drive the trigger rumble
-            // fallback; larpcity/larp#1525).
+            // One virtual pad for the session, including controllers connected later.
+            // Native DualSense hooks use the trigger levels too (larpcity/larp#1525).
             rumble_motors: if index == PAD {
-                if playstation::hooks_enabled() { 0xF } else { 0x3 }
+                if trigger_rumble { 0xF } else { 0x3 }
             } else {
                 0
             },
@@ -2922,6 +2950,13 @@ struct State {
     running: Vec<(u64, ThreadId)>,
 }
 
+#[derive(Default)]
+struct PollState {
+    auto: AutoHid,
+    reports: Vec<(u64, PadState)>,
+    targets: Vec<MotorTarget>,
+}
+
 pub struct Hub {
     object: Object,
     devices: [Device; DEVICES],
@@ -2931,8 +2966,8 @@ pub struct Hub {
     /// Sets motor speeds on the host; taken by the rumble thread alone.
     rumbler: Mutex<Rumbler>,
     motor_targets: Mutex<Vec<MotorTarget>>,
-    /// Newest pending motor request, packed by [`Feedback::motors`].
-    rumble: AtomicU64,
+    /// All four levels and their mute generation move together. Never held over I/O.
+    rumble: Mutex<Motors>,
     state: Mutex<State>,
     /// A device callback returned.
     returned: Condvar,
@@ -2957,15 +2992,16 @@ fn now() -> u64 {
 
 impl Hub {
     fn new(source: Box<dyn Source>) -> &'static Hub {
+        let trigger_rumble = source.trigger_rumble() || playstation::hooks_enabled();
         let hub = Box::into_raw(Box::new(Hub {
             object: Object {
                 vtable: &INPUT,
                 hub: std::ptr::null(),
             },
-            devices: std::array::from_fn(Device::new),
+            devices: std::array::from_fn(|index| Device::new(index, trigger_rumble)),
             rumbler: Mutex::new(source.rumbler()),
             motor_targets: Mutex::new(Vec::new()),
-            rumble: AtomicU64::new(0),
+            rumble: Mutex::default(),
             source: Mutex::new(source),
             state: Mutex::new(State {
                 aircraft_pad: Default::default(),
@@ -2994,15 +3030,14 @@ impl Hub {
         let hub = Hub::new(source);
         larp_gpu::on_every_report(stats::report);
         larp_gpu::queue::on_present(stats::presented);
-        let mut auto = AutoHid::default();
-        let mut reports = Vec::new();
-        hub.poll(&mut auto, &mut reports);
+        let mut poll = PollState::default();
+        hub.poll(&mut poll, crate::mouselook::pad_gameplay);
         std::thread::spawn(move || {
             larp_tracy::thread_name("gameinput: poll");
             super::placement::title_thread();
             loop {
                 std::thread::sleep(POLL);
-                hub.poll(&mut auto, &mut reports);
+                hub.poll(&mut poll, crate::mouselook::pad_gameplay);
             }
         });
         std::thread::spawn(move || {
@@ -3021,7 +3056,7 @@ impl Hub {
 
     /// Route the newest motor levels to the active input source.
     fn rumble(&self, last: &mut Feedback, previous: &mut Vec<MotorTarget>, aside: &mut PadAside, playing: &mut Motors) {
-        let wanted = Motors(self.rumble.swap(0, Ordering::Relaxed));
+        let wanted = std::mem::take(&mut *lock(&self.rumble));
         let send = wanted.needs_send(last, Feedback::current());
         let request = aside.request(keyboard_in_use(), send.then_some(wanted));
         let send = request.is_some();
@@ -3053,16 +3088,8 @@ impl Hub {
     }
 
     /// Reads the host once; device callbacks run on the calling thread.
-    fn poll(&self, auto: &mut AutoHid, reports: &mut Vec<(u64, PadState)>) {
-        self.poll_with_gameplay(auto, reports, crate::mouselook::pad_gameplay);
-    }
-
-    fn poll_with_gameplay(
-        &self,
-        auto: &mut AutoHid,
-        reports: &mut Vec<(u64, PadState)>,
-        gameplay: impl FnOnce() -> bool,
-    ) {
+    fn poll(&self, poll: &mut PollState, gameplay: impl FnOnce() -> bool) {
+        let PollState { auto, reports, targets } = poll;
         stats::poll_begins();
         let mode = playstation::mode();
         let (mut pads, host_ids, ps_slots, keys, focused, scripted, script_b) = {
@@ -3086,7 +3113,6 @@ impl Hub {
         auto.sample_into(mode, &pads, &ps_slots, reports, playstation::pads_into);
         // The targets are made here and set once, below: the rumble thread
         // never sees Auto's pick before the pad in hand is followed.
-        let mut targets = Vec::new();
         if mode == playstation::Mode::Native {
             let was_native = matches!(lock(&self.motor_targets).first(), Some(MotorTarget::Hid(_)));
             let active = !reports.is_empty();
@@ -3094,7 +3120,7 @@ impl Hub {
                 tracing::info!(active, "native PlayStation input");
             }
         }
-        auto.motor_targets(mode, &pads, reports, &mut targets);
+        auto.motor_targets(mode, &pads, reports, targets);
         let activity = host_activity(&pads, &ps_slots);
         let mut hid = reports.first().copied();
         let hid_ps_pad = hid.map(|(_, pad)| pad);
@@ -3115,8 +3141,9 @@ impl Hub {
             }
         }
         // Only the pad in hand vibrates, from this poll on.
-        follow_pad_in_use(&mut targets, last_input(), &connected, &ps_slots, reports.first().map(|&(id, _)| id));
-        *lock(&self.motor_targets) = targets;
+        follow_pad_in_use(targets, last_input(), &connected, &ps_slots, reports.first().map(|&(id, _)| id));
+        // Publish once and reuse the old buffer on the next poll.
+        std::mem::swap(&mut *lock(&self.motor_targets), targets);
         stats::host_pads(&pads, now());
         #[cfg(feature = "diagnostics")]
         let keys = record_keys(keys);
@@ -3833,9 +3860,8 @@ extern "system" fn device_status(this: *const Device) -> u32 {
         0
     }
 }
-// shortcut: trigger motors are dropped. XInput has none; SDL drives them
-// (`SDL_RumbleGamepadTriggers`) on pads that have them, and is not asked to.
-// The title sends trigger levels in slot 0x50.
+// Slot 0x50 supplies body and trigger motors. Native DualSense effects
+// stay on their own path, while SDL can drive all four levels directly.
 extern "system" fn set_rumble(this: *const Device, params: *const [f32; 4]) {
     // SAFETY: one of our devices.
     let device = unsafe { &*this };
@@ -3855,14 +3881,11 @@ extern "system" fn set_rumble(this: *const Device, params: *const [f32; 4]) {
     if playstation::enabled() {
         playstation::set_levels(feedback, left_trigger, right_trigger);
     }
-    let speed = |level: f32| (level.clamp(0.0, 1.0) * f32::from(u16::MAX)) as u16;
-    // The call returns at once, as the API's does: the levels are left for
-    // the rumble thread, which sets the newest on the host. The title calls
-    // this from its input update; the host's call can block, and under the
-    // source's lock it held up the readings as well.
+    // Publish the newest levels together. Host I/O stays on the rumble
+    // thread so a slow driver cannot hold up the title's input update.
     let asked = Instant::now();
-    let wanted = feedback.motors(speed(low), speed(high));
-    device.hub().rumble.store(wanted.0, Ordering::Relaxed);
+    let wanted = feedback.rumble([low, high, left_trigger, right_trigger]);
+    *lock(&device.hub().rumble) = wanted;
     stats::rumble(asked.elapsed());
 }
 

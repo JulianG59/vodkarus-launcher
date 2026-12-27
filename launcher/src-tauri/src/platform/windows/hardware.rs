@@ -66,6 +66,18 @@ pub(super) fn adapters() -> Vec<Adapter> {
     }
 }
 
+static RESIZABLE_BAR: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+
+/// Asks the first card once whether programs can write straight into its memory,
+/// for [`detect`]. The firmware cannot change that while the PC runs. A Windows
+/// that does not know the question leaves it open.
+pub(crate) fn ask_resizable_bar() {
+    RESIZABLE_BAR.get_or_init(|| {
+        let card = adapters().into_iter().next()?;
+        super::dxr::resizable_bar(card.luid)
+    });
+}
+
 pub fn detect() -> Hardware {
     use windows::{
         Wdk::System::SystemServices::RtlGetVersion,
@@ -91,6 +103,7 @@ pub fn detect() -> Hardware {
     };
     let mut hw = describe(adapters(), os);
     (hw.display_width, hw.display_height) = super::primary_display().unzip();
+    hw.resizable_bar = RESIZABLE_BAR.get().copied().flatten();
     hw
 }
 
@@ -116,6 +129,7 @@ fn describe(adapters: Vec<Adapter>, os: String) -> Hardware {
         gpu: primary.map(|card| card.gpu),
         display_width: None,
         display_height: None,
+        resizable_bar: None,
         logical_cores: std::thread::available_parallelism().map_or(1, usize::from),
         os,
     }

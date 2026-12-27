@@ -3,7 +3,7 @@ pub(crate) mod instance;
 pub(crate) mod shortcut;
 mod desktop;
 pub(crate) mod dll_search;
-pub(crate) use desktop::{open, startup_error};
+pub(crate) use desktop::{open, startup_error, startup_message};
 pub(crate) mod checks;
 mod approval;
 mod driver_cache;
@@ -19,12 +19,17 @@ pub(crate) use profile::*;
 mod display;
 mod hardware;
 pub(crate) use display::{displays, primary_display};
-pub(crate) use hardware::detect;
+pub(crate) use hardware::{ask_resizable_bar, detect};
 pub(crate) use paths::*;
 
 use crate::config::Config;
 use anyhow::Result;
 use std::path::Path;
+/// See [`checks::recorded_crash`].
+pub(crate) fn recorded_crash() -> Option<(String, u64)> {
+    checks::recorded_crash("vodkarus.exe")
+}
+
 /// Windows logged CPU or RAM hardware errors (WHEA-Logger) in the last day.
 pub(crate) fn recent_hardware_errors() -> bool {
     checks::whea_errors(24).is_some_and(|n| n > 0)

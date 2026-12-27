@@ -60,6 +60,26 @@ pub(crate) fn query_tier(luid: Option<(u32, i32)>, agility: Option<&Path>) -> Ti
     }
 }
 
+/// `GPUUploadHeapSupported` of the adapter: true with Resizable BAR on in the
+/// firmware and a driver and Windows that offer it. `None` where that is not known.
+pub(crate) fn resizable_bar(luid: windows::Win32::Foundation::LUID) -> Option<bool> {
+    use windows::Win32::Graphics::Direct3D12::{D3D12_FEATURE_D3D12_OPTIONS16, D3D12_FEATURE_DATA_D3D12_OPTIONS16};
+    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory4};
+
+    // SAFETY: DXGI and D3D12 own every object; the feature structure is typed,
+    // passed with its own size and read only on success.
+    unsafe {
+        let factory = CreateDXGIFactory1::<IDXGIFactory4>().ok()?;
+        let adapter = factory.EnumAdapterByLuid::<IDXGIAdapter1>(luid).ok()?;
+        let device = host_device(&adapter, None).ok()?;
+        let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS16::default();
+        device
+            .CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS16, (&raw mut options).cast(), size_of_val(&options) as u32)
+            .ok()?;
+        Some(options.GPUUploadHeapSupported.as_bool())
+    }
+}
+
 // --- NVAPI driver settings ------------------------------------------------
 
 const INITIALIZE: u32 = 0x0150_E828;

@@ -39,7 +39,7 @@ pub struct Lows {
     pub longest_ms: f32,
 }
 
-/// Estimated from the presents.
+/// Counted from the presents and the frames the generator reports as shown.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FrameGeneration {
     pub backend: String,

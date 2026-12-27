@@ -719,7 +719,7 @@ mod sampler {
         }
     }
 
-    /// The estimated ratio under which frame generation counts as paused:
+    /// The counted ratio under which frame generation counts as paused:
     /// DLSS-G can stand aside frame by frame (no inputs, no camera, a plain
     /// frame, no Reflex frame) while its count and generator stay set, and
     /// then the swap chain shows only the title's own frames. Real ratios

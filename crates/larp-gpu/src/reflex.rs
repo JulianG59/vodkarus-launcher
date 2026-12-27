@@ -1650,6 +1650,7 @@ pub(crate) fn submit_end_before_pace() {
 
 /// Publish the frame for Streamline and Frame Warp before preparing the picture.
 pub(crate) fn present_prepare() -> PresentFrame {
+    crate::antilag::end_of_frame();
     let Some(api) = api() else { return PresentFrame(0) };
     let mut frames = frames();
     let frame = frames.present_prepare(number, &mut |frame, kind| mark(api, frame, kind));

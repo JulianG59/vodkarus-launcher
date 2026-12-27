@@ -264,6 +264,7 @@ mod tests {
             vram_bytes: (memory > 0.0).then_some((memory * 1_073_741_824.0) as usize),
             display_width: None,
             display_height: None,
+            resizable_bar: None,
             logical_cores: 8,
             os: String::new(),
             driver: None,

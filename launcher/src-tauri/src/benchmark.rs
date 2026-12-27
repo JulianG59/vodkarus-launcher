@@ -184,6 +184,32 @@ pub struct Entry {
     summary: Option<Summary>,
     passes: Vec<Pass>,
     vram: Option<Vram>,
+    busy: Vec<Busy>,
+}
+
+/// A program that took the PC's processor while a run waited for a quiet PC or flew, with its
+/// mean share of the whole processor in percent.
+#[derive(Serialize)]
+struct Busy {
+    name: String,
+    percent: u32,
+}
+
+/// One look at the load, from VIrage's `load.jsonl`.
+#[derive(Deserialize)]
+struct Load {
+    #[serde(default)]
+    overloaded: bool,
+    #[serde(default)]
+    top_cpu: Vec<Process>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Process {
+    name: String,
+    /// Of one logical processor, as Windows counts it.
+    percent_processor_time: f64,
 }
 
 /// The game's video memory in a run, in MiB, from the core's own record.
@@ -250,6 +276,46 @@ fn vram(dir: &Path) -> Option<Vram> {
     })
 }
 
+/// The busiest programs over the looks at which the PC was too busy for the benchmark.
+fn busy(dir: &Path, processors: usize) -> Vec<Busy> {
+    let mut looks = 0u32;
+    let mut sums = std::collections::BTreeMap::<String, f64>::new();
+    for run in directories(dir) {
+        let Ok(file) = File::open(run.join("load.jsonl")) else {
+            continue;
+        };
+        let lines = std::io::BufRead::lines(std::io::BufReader::new(file));
+        for line in lines.map_while(std::result::Result::ok) {
+            let Ok(load) = serde_json::from_str::<Load>(&line) else {
+                continue;
+            };
+            if !load.overloaded {
+                continue;
+            }
+            looks += 1;
+            for process in load.top_cpu {
+                // Windows numbers the further processes of one program: "chrome#4".
+                let name = process.name.split('#').next().unwrap_or_default();
+                // This one answers VIrage's own questions about the load.
+                if !name.is_empty() && !name.eq_ignore_ascii_case("WmiPrvSE") {
+                    *sums.entry(name.to_owned()).or_default() += process.percent_processor_time;
+                }
+            }
+        }
+    }
+    let mut busy: Vec<_> = sums
+        .into_iter()
+        .map(|(name, sum)| Busy {
+            name,
+            percent: (sum / f64::from(looks.max(1)) / processors.max(1) as f64).round() as u32,
+        })
+        .filter(|busy| busy.percent != 0)
+        .collect();
+    busy.sort_by(|a, b| b.percent.cmp(&a.percent));
+    busy.truncate(4);
+    busy
+}
+
 // Translation keys and driver blob names use a two-digit hex shard.
 // This only detects existing work, not coverage for any particular settings.
 fn cache_ready(root: &Path) -> bool {
@@ -282,6 +348,7 @@ fn cache_ready(root: &Path) -> bool {
 
 pub fn overview(base: &Path, control: &Control, cache_dir: &Path) -> Overview {
     let active = control.active.load(Ordering::Acquire);
+    let processors = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
     let mut runs: Vec<_> = directories(&base.join("benchmarks"))
         .into_iter()
         .filter_map(|path| {
@@ -298,8 +365,14 @@ pub fn overview(base: &Path, control: &Control, cache_dir: &Path) -> Overview {
                     report.passes,
                 )
             });
+            let busy = if matches!(meta.status.as_str(), "failed" | "contaminated") {
+                busy(&path, processors)
+            } else {
+                Vec::new()
+            };
             Some(Entry {
                 id,
+                busy,
                 meta,
                 track_hash,
                 summary,
@@ -892,6 +965,32 @@ mod tests {
         assert_eq!((seen.peak_mb, seen.median_mb, seen.budget_mb), (5930, 5363, 7168));
         fs::write(&file, b"{}").unwrap();
         assert!(vram(run.path()).is_none());
+    }
+
+    #[test]
+    fn a_run_names_the_programs_that_kept_the_pc_busy() {
+        let run = tempfile::tempdir().unwrap();
+        assert!(busy(run.path(), 8).is_empty());
+        let dir = run.path().join("20261225T000000Z-1");
+        fs::create_dir_all(&dir).unwrap();
+        let look = |overloaded: bool, chrome: f64| {
+            serde_json::json!({
+                "phase": "preflight", "overloaded": overloaded, "background_cpu_percent": 20.0,
+                "top_cpu": [
+                    {"PercentProcessorTime": chrome, "Name": "chrome#2", "IDProcess": 1},
+                    {"PercentProcessorTime": 40.0, "Name": "chrome", "IDProcess": 2},
+                    {"PercentProcessorTime": 80.0, "Name": "obs64", "IDProcess": 3},
+                    {"PercentProcessorTime": 90.0, "Name": "WmiPrvSE#2", "IDProcess": 4},
+                    {"PercentProcessorTime": 1.0, "Name": "dwm", "IDProcess": 5}
+                ],
+                "top_gpu": []
+            })
+            .to_string()
+        };
+        let text = [look(false, 800.0), look(true, 40.0), "{".into(), look(true, 200.0)];
+        fs::write(dir.join("load.jsonl"), text.join("\n")).unwrap();
+        let seen: Vec<_> = busy(run.path(), 8).into_iter().map(|b| (b.name, b.percent)).collect();
+        assert_eq!(seen, [("chrome".to_owned(), 20), ("obs64".to_owned(), 10)]);
     }
 
     #[test]

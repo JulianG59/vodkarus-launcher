@@ -2672,7 +2672,7 @@ fn wanted_at_boot(mode: Mode, title: TitleMode) -> bool {
 fn issue_with(issue: impl FnOnce(&mut Chain, Inputs) -> Option<Token>) -> bool {
     let inputs = Inputs {
         presents: crate::queue::presented(),
-        rr_denoising: crate::rr::ready(),
+        rr_denoising: crate::dlss::rr_denoising(),
         rr_broken: crate::rr::given_up(),
     };
     let (token, judged, asked, compute_form, wanted) = {

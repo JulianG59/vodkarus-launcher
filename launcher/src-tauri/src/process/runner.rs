@@ -92,6 +92,7 @@ impl Status {
             message: String::new(),
             done: None,
             total: None,
+            preparing: false,
             failed: false,
             cancelled: false,
             startup_error: None,
@@ -234,12 +235,34 @@ impl Runner {
         let nvidia = configure_for_vendor(&mut config, kind, vendor)?;
         self.check_cancelled()?;
         let build = (kind == Kind::Play).then(|| Build::selected(&config, vendor)).flatten();
+        if build.is_some() {
+            // The other builds have no second renderer.
+            config.launch.renderer = config::RENDERERS[0].into();
+        }
+        #[cfg(windows)]
+        if native::chosen(&config, kind)
+            && let Some(why) = native::refused(
+                &hardware.arch,
+                &hardware.os,
+                config::custom_env(&config.launch.custom_env)
+                    .unwrap_or_default()
+                    .iter()
+                    .any(|(name, value)| name == native::ANY_RADEON && value == "1"),
+            )
+        {
+            anyhow::bail!(why);
+        }
         let mut first = if let Some(build) = build {
             build.play(&config)?
         } else {
             planned(&ctx, &config, &root, kind, false)?
         };
         self.check_cancelled()?;
+        #[cfg(windows)]
+        if kind == Kind::Play && native::chosen(&config, kind) {
+            crate::save_import::before_native(&config.paths.data_dir)
+                .context("Your saves could not be backed up, so the native renderer was not started. Free up space on their drive or choose Normal under Settings → Graphics → Renderer.")?;
+        }
         let overrides = if kind == Kind::Play {
             let changes = ctx.settings_changes(&config, changes);
             Some(settings::save(&config.paths.data_dir, &changes)?)
@@ -380,6 +403,9 @@ impl Runner {
                         "Shader preparation incomplete".into()
                     }
                     Ok(report) if report.exit.success() => format!("{} finished", kind.label()),
+                    Ok(report) if kind == Kind::Play && report.diagnostics.window_closed => {
+                        format!("{} finished", kind.label())
+                    }
                     Ok(report) if kind == Kind::Profile && report.exit.code() == Some(3) => {
                         "NVIDIA shader profile needs no changes".into()
                     }
@@ -401,6 +427,12 @@ impl Runner {
                                 )
                             {
                                 crash.details_follow();
+                            }
+                            #[cfg(windows)]
+                            if let Some(crash) = &mut crash
+                                && native::chosen(&config, kind)
+                            {
+                                crash.step_before_report(crash::NATIVE_STEP);
                             }
                             output.status.startup_error = startup_error;
                             output.status.crash = crash;
@@ -442,7 +474,7 @@ impl Runner {
     fn run_build(&self, build: Build, first: Command, config: &Config, output: &mut Output) -> Result<RunReport> {
         let mut next = first;
         loop {
-            let report = self.execute(next, output, config.launch.auto_minimize)?;
+            let report = self.execute(next, output, config.launch.auto_minimize, false)?;
             if report.exit.code() != Some(builds::RESTART) {
                 return Ok(report);
             }
@@ -461,6 +493,15 @@ impl Runner {
         output: &mut Output,
     ) -> Result<RunReport> {
         let kind = output.status.kind;
+        #[cfg(windows)]
+        if native::chosen(config, kind) {
+            let shown = std::cell::RefCell::new(&mut *output);
+            native::ensure_there(root, || {
+                shown.borrow_mut().message("Downloading the native renderer…");
+                crate::updater::fetch_native(root, &|_, _| {})
+            })?;
+            self.check_cancelled()?;
+        }
         if apply_truekeys_compat(
             &mut first,
             kind,
@@ -493,10 +534,15 @@ impl Runner {
                 ensure_nvprofile(&config.paths.larp_exe, root, output);
             }
         }
+        #[cfg(windows)]
+        let native = native::chosen(config, kind);
+        #[cfg(not(windows))]
+        let native = false;
         let report = self.execute(
             first,
             output,
             kind == Kind::Play && config.launch.auto_minimize,
+            native,
         )?;
         if kind == Kind::Profile
             && report.exit.code() == Some(2)
@@ -505,7 +551,7 @@ impl Runner {
             output.message("Applying NVIDIA shader profile (UAC prompt)…");
             if run_nvprofile_elevated(&config.paths.larp_exe, root) {
                 let recheck = planned(ctx, config, root, kind, false)?;
-                return self.execute(recheck, output, false);
+                return self.execute(recheck, output, false, false);
             }
         }
         if self.should_translate(kind, &report, &config.launch.prepare_mode)? {
@@ -515,7 +561,7 @@ impl Runner {
             output.note("This runtime uses translate. Compatibility mode may leave the gameplay cache unchanged.");
             self.check_cancelled()?;
             let fallback = planned(ctx, config, root, kind, true)?;
-            let mut report = self.execute(fallback, output, false)?;
+            let mut report = self.execute(fallback, output, false, false)?;
             report.compatibility_mode = true;
             return Ok(report);
         }
@@ -550,6 +596,7 @@ impl Runner {
         command: Command,
         output: &mut Output,
         minimize_window: bool,
+        native: bool,
     ) -> Result<RunReport> {
         self.check_cancelled()?;
         let started = SystemTime::now()
@@ -562,7 +609,7 @@ impl Runner {
         let mut playtime = crate::playtime::Session::start(
             &output.app.state::<crate::Launcher>().base,
             output.status.kind,
-            crate::platform::WRAPPED,
+            crate::platform::WRAPPED || native,
             Instant::now(),
         );
         // The Unix wrapper's PID cannot identify a guest crash record.
@@ -575,12 +622,15 @@ impl Runner {
         let stderr = running.child.stderr.take().unwrap();
 
         if output.status.kind == Kind::Play {
-            output.message(if !crate::platform::WRAPPED {
-                "Game running"
-            } else {
+            output.message(if crate::platform::WRAPPED {
                 "Starting the Linux runner"
+            } else if native {
+                "Starting…"
+            } else {
+                "Game running"
             });
             if !crate::platform::WRAPPED
+                && !native
                 && minimize_window
                 && let Some(window) = output.app.get_webview_window("main")
             {
@@ -640,6 +690,30 @@ impl Runner {
                         let _ = window.minimize();
                     }
                 }
+                #[cfg(windows)]
+                if native && output.status.kind == Kind::Play {
+                    match native::stage(line) {
+                        Some(native::Stage::Preparing) => {
+                            output.status.preparing = true;
+                            update = Some("Preparing shaders".into());
+                        }
+                        Some(native::Stage::Started) => {
+                            output.status.preparing = false;
+                            output.status.done = None;
+                            output.status.total = None;
+                            update = Some("Game running".into());
+                            if let Some(session) = &mut playtime {
+                                session.guest_started(Instant::now());
+                            }
+                            if minimize_window
+                                && let Some(window) = output.app.get_webview_window("main")
+                            {
+                                let _ = window.minimize();
+                            }
+                        }
+                        None => {}
+                    }
+                }
                 diagnostics.observe(output.status.kind, line, &lower);
                 if crate::platform::WRAPPED && output.status.kind == Kind::Shaders {
                     if log_file.is_none()
@@ -653,7 +727,8 @@ impl Runner {
                     diagnostics.preparation.combined(line);
                 }
                 unknown_prepare |= unsupported_preparation(&lower);
-                if output.status.kind == Kind::Shaders {
+                // (The native renderer prepares before it plays, if that was not done.)
+                if output.status.kind == Kind::Shaders || line.text.starts_with("PROGRESS ") {
                     if let Some((done, total)) = progress(&line.text) {
                         output.status.done = Some(done);
                         output.status.total = Some(total);

@@ -1,5 +1,5 @@
 import { icons, launchFields } from '../../controls'
-import { activeConsoleProfile, needsMoreVram, customPreset, graphicsPresets, matchesPreset, presetHistory } from '../../graphics-presets'
+import { activeConsoleProfile, needsMoreVram, customPreset, graphicsPresets, matchesPreset, presetHistory, recommendedTier } from '../../graphics-presets'
 import { t } from '../../i18n'
 import {
   getFieldDimState, isBusyProcess, isNvidiaGpu, renderSegmentedHtml, runtimeInstallStatus,
@@ -76,11 +76,14 @@ export function presetControls(compact: boolean) {
   const entry = current ?? presets.find(item => item.id === history?.id) ?? presets.find(item => item.id === 'balanced')
   const pending = state.hardwarePending || !state.settingsLoaded
   const restore = !pending && current && customPreset()
+  const recommended = state.hardwarePending ? undefined : recommendedTier()
   const buttons = presets.map(item => {
     const art = compact ? '' : `<canvas width="264" height="264" data-art="${item.id}" aria-hidden="true"></canvas>`
+    const tag = item.id === recommended?.id ? tx(recommended.why) : ''
+    const title = tx(item.hint) + (tag && compact ? ' ' + tag : '')
     return `<button type="button" class="${compact ? 'seg-btn' : 'look'}" role="radio" id="graphics-${item.id}"
-      data-action="graphics-preset" data-profile="${item.id}" title="${tx(item.hint)}" aria-checked="${item === current}"
-      tabindex="${item === entry ? 0 : -1}"${pending ? ' disabled' : ''}>${art}<span>${tx(item.label)}</span></button>`
+      data-action="graphics-preset" data-profile="${item.id}" title="${title}" aria-checked="${item === current}"
+      tabindex="${item === entry ? 0 : -1}"${pending ? ' disabled' : ''}>${art}<span>${tx(item.label)}${tag && !compact ? `<small>${tag}</small>` : ''}</span></button>`
   }).join('')
   const custom = `<button type="button" class="${compact ? 'seg-btn' : 'look'} custom" role="radio" id="graphics-custom"
     data-action="graphics-preset" data-profile="custom" aria-checked="${!current && !pending}" tabindex="-1"

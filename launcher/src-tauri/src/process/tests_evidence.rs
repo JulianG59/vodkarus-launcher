@@ -266,6 +266,7 @@ fn startup_recovery_is_separate_from_the_original_process_message() {
             message: THROW.into(),
             done: None,
             total: None,
+            preparing: false,
             startup_error: error,
             crash: None,
         })
@@ -1167,6 +1168,15 @@ fn no_room_below_4_gb_is_explained_instead_of_blaming_the_game_files() {
 }
 
 #[test]
+fn closing_the_window_is_told_apart_from_a_game_that_ends_by_itself() {
+    let closed = "2026-12-25T20:51:00.119664Z  INFO larp_hle::modules::lifecycle: title: suspending (window closed) routines=2";
+    let fault = "larp: unhandled exception 0xc0000005 at vodkarus.exe+0x10";
+    assert!(diagnostics(&[closed, fault]).window_closed);
+    assert!(!diagnostics(&[fault]).window_closed);
+    assert!(!diagnostics(&[&closed.replace("window closed", "window gone"), fault]).window_closed);
+}
+
+#[test]
 fn other_crashes_keep_their_own_explanation() {
     let code = BREAK_EXIT.unwrap();
     let generic = "Game Assertion / Breakpoint (0x80000003)";
@@ -1257,6 +1267,7 @@ fn a_loaded_mod_on_the_crash_stack_is_named_as_a_possible_cause() {
     assert_eq!(id(LOADED, &CRASH[..3]), "access");
     let watchdog = "larp: unhandled exception 0xc0000005 at larp-image-b99f876b74d4a77f.dll+0x23cf683 (write 0x0)";
     assert_eq!(id(LOADED, &[&[watchdog], &CRASH[1..]].concat()), "watchdog");
+    assert_eq!(id(LOADED, &[&[watchdog.replace("23cf683", "29e0880").as_str()], &CRASH[1..]].concat()), "watchdog");
     // The known mission script faults keep their own advice.
     let mission = "larp: unhandled exception 0xc0000005 at larp-image-b99f876b74d4a77f.dll+0x3de5cea";
     assert_eq!(id(LOADED, &[&[mission], &CRASH[1..]].concat()), "mission-call");

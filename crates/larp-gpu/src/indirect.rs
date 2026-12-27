@@ -638,8 +638,12 @@ fn tile_list(hash: &str, threads: Option<[u32; 3]>) -> Option<TileList> {
 pub(crate) struct PipelineFlags {
     pub(crate) bound: Option<Bound>,
     pub(crate) guarded: bool,
+    /// [`CAPPED`]: bounded whatever `LARP_GUARD_RT_DISPATCH` says.
+    pub(crate) capped: bool,
     pub(crate) water_resolve: bool,
     pub(crate) hair_resolve: bool,
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) hair_views: &'static [(usize, u64)],
     window_mask: bool,
     pub(crate) writes_buffers: bool,
     pub(crate) rr_view: bool,
@@ -659,8 +663,10 @@ impl PipelineFlags {
         Self {
             bound: first.and_then(|_| bounded(hash)),
             guarded: guarded(hash),
+            capped: hash == CAPPED,
             water_resolve: hash.eq_ignore_ascii_case("9a33a94e28209a2f"),
             hair_resolve: crate::hairtables::resolves(hash),
+            hair_views: crate::hairtables::views(hash),
             // PS_DistantWindowEmissivesDeferred reads arguments and instances
             // written by window culling (#3340, #4360 by @BUZZARDGTA and @Obuk0).
             window_mask: stages.iter().any(|s| s.shader.stage == "pixel" && s.shader.hash == "a09dcf112c9345a7"),
@@ -906,10 +912,13 @@ pub(crate) enum Bound {
 const OVER: &[&str] = &[
     "0ea6fac38d096770", // DenoiseShadowMaskLDSPacked: by content
     "0f303afc7d91c03a", // TrailMapBlitBlurCombineFade_indirect: 65,536 at any size
+    "1069ceb574bc92ca", // raw reflections' alpha resolve: taken to go as 34992f2b65a789a5
     "1a90e86251be0059", // IndirectApplyDiffusionInScattering: 58,320 at 2160p Quality, ~130,000 native
     "1f1fbd86759b3da2", // ProjDecalReduceClassification_Scalarized: 129,600 at 2160p
     "2dc364df5d3278b8", // FinalGather_0_1_1_0: 115,200 at 1440p
     "34992f2b65a789a5", // TemporalResolve1_Alpha: 129,600 at 2160p
+    "4031c6c05fa7ec48", // raw reflections' opaque resolve: taken to go as 71883e40620a567a
+    "441c0b3940ddfa2d", // raw reflections' water resolve: taken to go as 9a33a94e28209a2f at full size
     "559d9f0184e15fe3", // TraceShadowRays_Checkerboard: by content
     "71883e40620a567a", // TemporalResolve2_Opaque_FrameStatistics: 129,600 at 2160p
     "731a39171b568298", // IndirectApplyDiffusionInScattering_HeatHaze: as 1a90e86251be0059
@@ -1033,6 +1042,24 @@ const GUARDED: &[&str] = &[
     "f22a76fcb967ee59", // ScreenProbes_TraceRays_RayBinning_BVH_Mixed_ShaderBinning_WithFar
     "f76abe011ea678b3", // ScreenProbes_TraceRays_BVH_Mixed_ShaderBinning
 ];
+
+/// The program whose dispatches are always held to the clamp's limits, direct
+/// and indirect: `ptfx_CS_PreRenderViewportSprite`. Two device removals during
+/// explosions ended in it, once behind each kind of dispatch (issue #17).
+const CAPPED: &str = "186de5778eb555c8";
+
+/// The most groups of one dispatch, as the clamp has it (`GROUPS` in
+/// [`SOURCE`]); one of more runs empty.
+const MOST_GROUPS: u64 = 1 << 20;
+
+/// What [`bound_guarded`] makes of one record, for a direct dispatch: at most
+/// [`PART`] groups an axis, and none at all past [`MOST_GROUPS`].
+pub(crate) fn cap_direct(groups: [u32; 3]) -> [u32; 3] {
+    let groups = groups.map(|n| n.min(PART));
+    // Three axes of 16 bits each: the product fits.
+    let all: u64 = groups.into_iter().map(u64::from).product();
+    if all > MOST_GROUPS { [0; 3] } else { groups }
+}
 
 pub(crate) fn guard_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -1291,6 +1318,27 @@ mod guarded_tests {
     }
 
     #[test]
+    fn the_capped_program_is_in_no_other_list() {
+        // In parts it would pass the cap; among the guarded it would wait for the variable.
+        assert_eq!(bounded(CAPPED), Some(Bound::Unread));
+        assert!(!guarded(CAPPED));
+    }
+
+    #[test]
+    fn a_direct_dispatch_is_capped_as_the_clamp_caps_a_record() {
+        assert!(SOURCE.contains("static const uint GROUPS = 1u << 20;"));
+        assert_eq!(MOST_GROUPS, 1 << 20);
+        for kept in [[0; 3], [1; 3], [PART, 1, 1], [1024, 1024, 1], [0, PART, PART]] {
+            assert_eq!(cap_direct(kept), kept);
+        }
+        assert_eq!(cap_direct([PART + 1, 1, 1]), [PART, 1, 1]);
+        assert_eq!(cap_direct([u32::MAX, 0, 1]), [PART, 0, 1]);
+        for runaway in [[1024, 1024, 2], [1025, 1024, 1], [PART, 17, 1], [u32::MAX; 3]] {
+            assert_eq!(cap_direct(runaway), [0; 3], "{runaway:?}");
+        }
+    }
+
+    #[test]
     fn indirect_records_use_the_supplied_buffers_even_with_wider_aliases() {
         let args = Buffer { base: 0x10000, width: 76, offset: 64 };
         let count = Buffer { base: 0x20000, width: 8, offset: 4 };
@@ -1422,13 +1470,14 @@ mod tests {
     fn pipeline_flags_match_indirect_program_classification() {
         let empty = PipelineFlags::new(&[]);
         assert_eq!(empty.bound, None);
-        assert!(!empty.water_resolve && !empty.guarded && !empty.writes_buffers && !empty.window_mask);
+        assert!(!empty.water_resolve && !empty.guarded && !empty.capped && !empty.writes_buffers && !empty.window_mask);
         for hash in OVER.iter().copied().chain(BOUNDED.iter().map(|s| s.0)).chain(GUARDED.iter().copied())
-            .chain(["441c0b3940ddfa2d", "9a33a94e28209a2f", "9A33A94E28209A2F", "63381c3250b287fa", "049459e0c78e0d50", "11276d0c8bbe180a", "unknown"])
+            .chain([CAPPED, "441c0b3940ddfa2d", "9a33a94e28209a2f", "9A33A94E28209A2F", "63381c3250b287fa", "049459e0c78e0d50", "11276d0c8bbe180a", "unknown"])
         {
             let flags = dispatch_flags(hash, None);
             assert_eq!(flags.bound, bounded(hash), "{hash}");
             assert_eq!(flags.guarded, guarded(hash), "{hash}");
+            assert_eq!(flags.capped, hash == CAPPED, "{hash}");
             assert_eq!(flags.split_flags, split_flags(hash), "{hash}");
             assert_eq!(flags.water_resolve, hash.eq_ignore_ascii_case("9a33a94e28209a2f"));
             assert_eq!(flags.rr_water_fallback, hash == "441c0b3940ddfa2d");
@@ -1542,6 +1591,23 @@ mod tests {
             // today's split wherever the unsplit one-group tile passes fit.
             assert_eq!(tiles <= PART, parts <= 8);
             assert_eq!(tiles * 4 <= SPLIT * PART, parts <= 8);
+        }
+    }
+
+    // Raw reflections cut the title's history, and it then resolves with these
+    // and not with the temporal ones. Taken to go by the same tiles, four
+    // groups each (no record of theirs was read): past one dispatch at native
+    // 4K, within it at Quality (issue #15). A smaller record is one part.
+    #[test]
+    fn raw_reflection_resolves_run_in_parts_like_the_temporal_ones() {
+        use crate::rrraw::state;
+        for program in [state::RESOLVE, state::WATER_RESOLVE, state::ALPHA_RESOLVE] {
+            let hash = format!("{program:016x}");
+            assert_eq!(bounded(&hash), None, "{hash}");
+        }
+        for (width, height, parts) in [(2560u32, 1440u32, 1), (3840, 2160, 2), (3840, 2176, 2)] {
+            let groups = width.div_ceil(16) * height.div_ceil(16) * 4;
+            assert_eq!(groups.div_ceil(PART), parts, "{width}x{height}");
         }
     }
 

@@ -1154,6 +1154,14 @@ fn skip_allocation(alloc_base: usize, from: usize) -> usize {
 }
 
 fn walk_allocation(alloc_base: usize, from: usize) -> usize {
+    walk_regions(alloc_base, from, query)
+}
+
+fn walk_regions(
+    alloc_base: usize,
+    from: usize,
+    mut query: impl FnMut(usize) -> Option<windows_sys::Win32::System::Memory::MEMORY_BASIC_INFORMATION>,
+) -> usize {
     let mut lo = from;
     let mut step = 64usize << 10; // start at 64 KiB
     let mut hi: Option<usize> = None;
@@ -1171,6 +1179,15 @@ fn walk_allocation(alloc_base: usize, from: usize) -> usize {
     let Some(mut hi) = hi else {
         return lo;
     };
+    // A single region can end the allocation, as can the last
+    // successful probe. Check that boundary before bisecting back
+    // through neighbouring allocations. On failure keep searching.
+    if let Some(m) = query(lo) {
+        if m.AllocationBase as usize != alloc_base {
+            return lo;
+        }
+        lo = (m.BaseAddress as usize).saturating_add(m.RegionSize);
+    }
     while lo < hi {
         let mid = lo + ((hi - lo) / 2);
         let aligned = mid & !(PAGE - 1);
@@ -1965,6 +1982,32 @@ mod tests {
         pressure_now();
         assert!(!CRITICAL.load(Ordering::Relaxed));
         assert!(!reclaiming());
+    }
+
+    #[test]
+    fn fallback_stops_at_the_next_allocation_and_walks_fragmented_tails() {
+        use windows_sys::Win32::System::Memory::MEMORY_BASIC_INFORMATION;
+        let base = 16 * PAGE;
+        let from = base + PAGE;
+        for tail in [0, 1, 15, 16, 17, 128, 65_536] {
+            let end = from + tail * PAGE;
+            let mut calls = 0;
+            let found = walk_regions(base, from, |at| {
+                calls += 1;
+                Some(MEMORY_BASIC_INFORMATION {
+                    AllocationBase: (if at < end { base } else { end }) as *mut _,
+                    BaseAddress: at as *mut _,
+                    RegionSize: PAGE,
+                    ..Default::default()
+                })
+            });
+            assert_eq!(found, end);
+            if tail == 0 {
+                assert_eq!(calls, 2);
+            } else {
+                assert!(calls < 64);
+            }
+        }
     }
 
     #[test]

@@ -4,7 +4,7 @@
 
 Vodkarus is an unofficial, modified fork of **[VODKA](https://github.com/skuza-oss/vodka)** by **skuza**, licensed under the GPL-3.0 like the original. It is not made or supported by the VODKA or Vodka Continued projects, so please report Vodkarus problems on the Vodkarus Discord and not to them.
 
-Version 1.5.0 (December 2026) is based on **[Vodka Continued](https://git.gtahub.st/ClemEsBot1/vodka-continued) 1.1.0 Beta 1** by ClemEsBot1 and contributors, which continues VODKA 0.9.2. Vodkarus changes the following:
+Vodkarus is based on **[Vodka Continued](https://git.gtahub.st/ClemEsBot1/vodka-continued) 1.1.3** (up to Vodkarus 1.5.0: 1.1.0 Beta 1) by ClemEsBot1 and contributors, which continues VODKA 0.9.2. Vodkarus changes the following:
 
 - Icarus look for the launcher and overlay, English by default with a language selector
 - Built-in single-player trainer with mouse, keyboard and controller support
@@ -176,7 +176,7 @@ Neural Rendering is experimental and off by default. It requires native Windows,
 
 ### Native DLSS Frame Generation on RTX 20/30/40/50 (Built-in MFG-Unlocker)
 
-On NVIDIA RTX GPUs (including RTX 20/30/40 series), the launcher integrates [Universal MFG-Unlocker v1.7.3](https://github.com/dashdogy/MFG-Unlocker) directly alongside NVIDIA Streamline so you get **native DLSS Frame Generation (2×–4×) + NVIDIA Reflex** with much higher visual quality than FSR Frame Generation:
+On NVIDIA RTX GPUs (including RTX 20/30/40 series), the launcher integrates [Universal MFG-Unlocker v1.8.1](https://github.com/dashdogy/MFG-Unlocker) directly alongside NVIDIA Streamline so you get **native DLSS Frame Generation (2×–4×) + NVIDIA Reflex** with much higher visual quality than FSR Frame Generation:
 
 ```ini
 upscaler = dlss
@@ -447,6 +447,8 @@ The script builds `vodkarus.exe` with `-C target-cpu=x86-64-v3` and bundles it w
 
 VODKA is licensed under **GPL-3.0-or-later**. Third-party source retains its upstream notices. Publish each binary release alongside equivalent access to the complete corresponding source for that exact build at no additional charge, including its build scripts, shader sources, and launcher sources when applicable. See [LICENSE](LICENSE) and [GPLv3 section 6](https://www.gnu.org/licenses/gpl-3.0.html#section6).
 
+- **[Vodka Continued](https://git.gtahub.st/ClemEsBot1/vodka-continued)**, by ClemEsBot1 and the contributors named in the changelog, is the direct base of Vodkarus.
+- **[Hustler](https://git.gtahub.st/skodar/CoinTosser/src/commit/9defafee4e0b46765a5570410f801e10ba3e9fa3)**, by CoinTosser and contributors, provides the optional native renderer. See [credits, changes and licenses](native/NOTICE.md) and the [build guide](native/README.md).
 - **VIctory**, by Marvisak and contributors, provides the original Xbox Series compatibility layer. [VIctory](https://github.com/Marvisak/VIctory).
 - **XCL**, by ivall and contributors, served as a reference for title behavior. The resulting fixes were written in VIctory's code. [XCL](https://github.com/ivall/xcl).
 - **[@frizzynero](https://github.com/nerofrizzy)** (GitHub nerofrizzy) contributed the ideas and implementation behind the shader cache write fallback and opt-in sun-shadow tile packing adapted from [Whiskey v0.1.1](https://github.com/nerofrizzy/Whiskey/releases/tag/v0.1.1).

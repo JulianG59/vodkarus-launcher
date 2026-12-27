@@ -161,6 +161,24 @@ test('busy state prevents changes but leaves browsing and refresh available', ()
   assert.match(renderMods({ ...list, vise: null, mods: [] }, '', false, false), /No native mods found/)
 })
 
+test('packages show their own name, program files and folders VISE cannot read', () => {
+  const list = fixture()
+  assert.doesNotMatch(renderMods(list, '', false, false), /mods-open-packages/)
+  const items = [
+    { name: 'deliveries', title: 'Night <b>Deliveries</b> 1.2', enabled: true, conflict: false, native: ['plugins/a.asi'] },
+    { name: 'plain', enabled: false, conflict: false },
+  ]
+  list.vise.packages = { dir: 'packages', supported: true, items, unreadable: ['<old>'] }
+  const html = renderMods(list, '', false, false)
+  assert.match(html, /id="mods-open-packages"/)
+  assert.match(html, /Night &lt;b&gt;Deliveries&lt;\/b&gt; 1\.2/)
+  assert.match(html, /Contains program files: plugins\/a\.asi/)
+  assert.match(html, /cannot read these folders: &lt;old&gt;/)
+  assert.ok(html.includes(encodeURIComponent(JSON.stringify({ kind: 'package', name: 'plain' }))))
+  list.vise.packages.supported = false
+  assert.match(renderMods(list, '', false, false), /Needs a newer VISE/)
+})
+
 test('mod profile buttons escape names, highlight one selection and respect locks', () => {
   const profiles = { active: 'Free "Roam" <x>', saved: ['Default', 'Patrol'], pending: false }
   const html = renderMods({ ...fixture(), profiles }, '', false, false)

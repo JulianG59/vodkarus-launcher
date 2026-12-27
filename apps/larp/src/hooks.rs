@@ -574,8 +574,9 @@ fn enlarge_render_pools(c: &larp_game::hooks::Capacities, base: usize) -> bool {
 /// at title+0x247AF2D).
 ///
 /// Each set has two RGBA8 buffers in 128x128 tiles of 64 KiB. The title
-/// uses a 4K UI plane below 4K and none at 4K. With VI-Ultrawide applied
-/// the UI can have its own scale, and the leftover check is disabled.
+/// uses a 4K UI plane below 4K and none at 4K, unless asked
+/// (`larp_game::settings::plane_at_4k`). With VI-Ultrawide applied the UI can
+/// have its own scale, and the leftover check is disabled.
 fn backbuffer_budget(
     c: &larp_game::hooks::Capacities,
     base: usize,
@@ -636,12 +637,12 @@ fn backbuffer_target(
     }
 }
 
-fn backbuffer_budget_for(w: u32, h: u32, ui: Option<(u32, u32)>) -> Option<u32> {
+fn backbuffer_budget_for(w: u32, h: u32, ui: Option<(u32, u32)>, plane_at_4k: bool) -> Option<u32> {
     if w == 0 || h == 0 {
         return None;
     }
     let surface = |w: u32, h: u32| u64::from(w.div_ceil(128)) * u64::from(h.div_ceil(128)) * 0x10000;
-    let ui_plane = if ui.is_none() && (w, h) == (3840, 2160) {
+    let ui_plane = if ui.is_none() && (w, h) == (3840, 2160) && !plane_at_4k {
         0
     } else {
         let (ui_w, ui_h) = ui.unwrap_or_else(|| larp_game::settings::ui_plane(w, h));
@@ -658,7 +659,7 @@ fn patch_backbuffer_budget(
     h: u32,
     ui: Option<(u32, u32)>,
 ) -> bool {
-    let Some(size) = backbuffer_budget_for(w, h, ui) else { return false };
+    let Some(size) = backbuffer_budget_for(w, h, ui, larp_game::settings::plane_at_4k()) else { return false };
     let mut patched = 0;
     for &(rva, opcode, stock) in sites {
         let code = |n: u32| {
@@ -1392,13 +1393,19 @@ pub fn render_phases_create(blake3_hex: &str, base: usize) {
 /// `frame_game_state_ingame_tick_q` as it was.
 static INGAME_TICK: AtomicUsize = AtomicUsize::new(0);
 
-/// Start Reflex simulation after the driver's sleep. The frame heap flip
-/// ends it before render synchronization. Tick return covers ticks with no flip.
+/// In place of `frame_game_state_ingame_tick_q(state)`: the driver's Anti-Lag
+/// 2 update just before the tick reads the pad (`larp_gpu::antilag`), then
+/// the driver's sleep with the start of a frame's simulation and that
+/// simulation's end (`larp_gpu::reflex`).
+///
+/// Anti-Lag 2 goes first, as the SDK asks for its `Update` immediately
+/// before the input is read.
 extern "system" fn ingame_ticking(state: usize) -> usize {
     // SAFETY: the function as it was; its caller passes the state alone.
     let original: extern "system" fn(usize) -> usize = unsafe { std::mem::transmute(INGAME_TICK.load(Ordering::Acquire)) };
     #[cfg(feature = "diagnostics")]
     larp_gpu::ticks::entered();
+    larp_hle::antilag::tick_start();
     larp_hle::reflex::tick_begin();
     #[cfg(feature = "diagnostics")]
     larp_gpu::ticks::calling();
@@ -3922,21 +3929,24 @@ mod backbuffer_budget_tests {
     #[test]
     fn budgets_match_the_title_at_every_listed_output() {
         // Series X stock (two 4K buffers) and Series S stock (1080p + the UI plane's 4K set).
-        assert_eq!(backbuffer_budget_for(3840, 2160, None), Some(0x0400_0000));
-        assert_eq!(backbuffer_budget_for(1920, 1080, None), Some(0x0520_0000));
-        assert_eq!(backbuffer_budget_for(2560, 1440, None), Some(0x05E0_0000));
-        assert_eq!(backbuffer_budget_for(1664, 936, None), Some(0x04E0_0000));
-        assert_eq!(backbuffer_budget_for(1280, 720, None), Some(0x0480_0000));
-        assert_eq!(backbuffer_budget_for(0, 0, None), None);
+        assert_eq!(backbuffer_budget_for(3840, 2160, None, false), Some(0x0400_0000));
+        // LARP_4K_UI_PLANE=1 adds the interface's own 4K set.
+        assert_eq!(backbuffer_budget_for(3840, 2160, None, true), Some(0x0800_0000));
+        assert_eq!(backbuffer_budget_for(1920, 1080, None, true), Some(0x0520_0000));
+        assert_eq!(backbuffer_budget_for(1920, 1080, None, false), Some(0x0520_0000));
+        assert_eq!(backbuffer_budget_for(2560, 1440, None, false), Some(0x05E0_0000));
+        assert_eq!(backbuffer_budget_for(1664, 936, None, false), Some(0x04E0_0000));
+        assert_eq!(backbuffer_budget_for(1280, 720, None, false), Some(0x0480_0000));
+        assert_eq!(backbuffer_budget_for(0, 0, None, false), None);
     }
 
     #[test]
     fn budgets_at_16_10_hold_the_larger_ui_plane() {
         // The output's two buffers and the UI plane's two at 3840x2400, or
         // 3878x2424 (31x19 tiles) with the native-scale pause map adjustment.
-        assert_eq!(backbuffer_budget_for(2560, 1600, None), Some(0x0680_0000));
-        assert_eq!(backbuffer_budget_for(1920, 1200, None), Some(0x05A0_0000));
-        assert_eq!(backbuffer_budget_for(3840, 2400, None), Some(0x0920_0000));
+        assert_eq!(backbuffer_budget_for(2560, 1600, None, false), Some(0x0680_0000));
+        assert_eq!(backbuffer_budget_for(1920, 1200, None, false), Some(0x05A0_0000));
+        assert_eq!(backbuffer_budget_for(3840, 2400, None, false), Some(0x0920_0000));
     }
 
     #[test]
@@ -3964,10 +3974,10 @@ mod backbuffer_budget_tests {
         ] {
             let ui = larp_ultrawide::ui_size((w, h));
             assert_eq!(ui, larp_game::settings::ui_plane(w, h));
-            assert_eq!(backbuffer_budget_for(w, h, Some(ui)), Some(expected), "{w}x{h}");
+            assert_eq!(backbuffer_budget_for(w, h, Some(ui), false), Some(expected), "{w}x{h}");
         }
-        assert_eq!(backbuffer_budget_for(3440, 1440, Some((6450, 2700))), Some(0x0B60_0000));
-        assert_eq!(backbuffer_budget_for(3840, 2160, Some((3840, 2160))), Some(0x0800_0000));
+        assert_eq!(backbuffer_budget_for(3440, 1440, Some((6450, 2700)), false), Some(0x0B60_0000));
+        assert_eq!(backbuffer_budget_for(3840, 2160, Some((3840, 2160)), false), Some(0x0800_0000));
     }
 
     #[test]

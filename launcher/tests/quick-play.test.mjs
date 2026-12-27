@@ -24,7 +24,7 @@ async function open(startupStatus, duringLoad = []) {
     async setLanguage() {
       for (const payload of duringLoad) listeners.get('process-status')({ payload })
     },
-    startNews() {}, tab: 'Play', telemetry: {}, window: { addEventListener() {}, setTimeout() {} },
+    startNews() {}, askForReports() {}, reportCrash() {}, tab: 'Play', telemetry: {}, window: { addEventListener() {}, setTimeout() {} },
     mountShell() {}, startBootSplash() {}, playBrandIntro() {}, wireEvents() {}, applyThemeToDocument() {}, applyUiScale() {},
     renderPane() { mounted = true }, syncWindowMaxState() {}, drawUpdateUi() {},
     refreshReady() {}, refreshMods() {}, refreshSaveSources() {}, refreshSettings() {}, refreshBindings() {}, refreshSetup() {},

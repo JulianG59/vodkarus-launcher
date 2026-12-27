@@ -646,6 +646,49 @@ pub(crate) fn whea_errors(hours: u64) -> Option<usize> {
     Some(whea_count(&String::from_utf8_lossy(&out)))
 }
 
+/// Where Windows says the game crashed within the last two minutes: the module's
+/// file name and the offset in it. A fast-fail (0xC0000409 from a driver or a
+/// library that stopped itself) skips every handler in the process, so the game
+/// cannot report it.
+pub(crate) fn recorded_crash(exe: &str) -> Option<(String, u64)> {
+    let query = "/q:*[System[Provider[@Name='Application Error'] and (EventID=1000) and TimeCreated[timediff(@SystemTime) <= 120000]]]";
+    // The entry can follow the end of the process by a moment.
+    for attempt in 0..3 {
+        if attempt != 0 {
+            thread::sleep(Duration::from_millis(700));
+        }
+        let mut cmd = command(system_directory()?.join("wevtutil.exe"));
+        cmd.args(["qe", "Application", query, "/f:xml", "/rd:true", "/c:8"]);
+        let found = recorded_crash_in(&String::from_utf8_lossy(&output_within(cmd, WHEA_WAIT)?), exe);
+        if found.is_some() {
+            return found;
+        }
+    }
+    None
+}
+
+/// The newest entry of `exe` in `wevtutil qe /f:xml` output, newest first.
+/// Only the module's name is taken, never its path.
+fn recorded_crash_in(xml: &str, exe: &str) -> Option<(String, u64)> {
+    let field = |event: &str, name: &str| {
+        let at = [format!("<Data Name='{name}'>"), format!("<Data Name=\"{name}\">")]
+            .iter()
+            .find_map(|tag| event.split_once(tag.as_str()))?
+            .1;
+        Some(at.split_once('<')?.0.trim().to_owned())
+    };
+    xml.split("<Event ").skip(1).find_map(|event| {
+        let app = field(event, "AppName")?;
+        if !app.eq_ignore_ascii_case(exe) {
+            return None;
+        }
+        let module = field(event, "ModuleName")?.to_ascii_lowercase();
+        let plain = !module.is_empty() && module.len() <= 80 && !module.contains(['/', '\\', '&']);
+        let offset = u64::from_str_radix(field(event, "FaultingOffset")?.trim_start_matches("0x"), 16).ok()?;
+        plain.then_some((module, offset))
+    })
+}
+
 /// A crashed run stays active until this query answers, so a stuck Event Log
 /// service must not hold it.
 const WHEA_WAIT: Duration = Duration::from_secs(3);
@@ -1055,6 +1098,24 @@ mod tests {
             .concat();
         assert_eq!(whea_count(&xml), 4);
         assert_eq!(whea_count(""), 0);
+    }
+
+    #[test]
+    fn windows_own_entry_names_the_module_of_a_crash_no_handler_saw() {
+        let event = |app: &str, module: &str, offset: &str| format!(
+            "<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><EventID>1000</EventID></System><EventData>\
+             <Data Name='AppName'>{app}</Data><Data Name='ModuleName'>{module}</Data><Data Name='ExceptionCode'>c0000409</Data>\
+             <Data Name='FaultingOffset'>{offset}</Data><Data Name='AppPath'>C:\\Users\\someone\\{app}</Data></EventData></Event>"
+        );
+        let xml = [
+            event("other.exe", "other.dll", "0000000000000001"),
+            event("Vodkarus.exe", "sl.dlss_g.dll", "000000000004a2f0"),
+            event("vodkarus.exe", "older.dll", "0000000000000002"),
+        ].concat();
+        assert_eq!(recorded_crash_in(&xml, "vodkarus.exe"), Some(("sl.dlss_g.dll".into(), 0x4a2f0)));
+        assert_eq!(recorded_crash_in(&event("vodkarus.exe", "a.dll", "x"), "vodkarus.exe"), None);
+        assert_eq!(recorded_crash_in(&event("vodkarus.exe", "C:\\Users\\a.dll", "1"), "vodkarus.exe"), None);
+        assert_eq!(recorded_crash_in("", "vodkarus.exe"), None);
     }
 
     #[test]

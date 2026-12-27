@@ -317,7 +317,7 @@ pub(crate) fn run(
 ) -> Result<()> {
     ensure!(check, "shader-manifest requires --check");
     release_environment()?;
-    let jobs = jobs.unwrap_or_else(|| std::thread::available_parallelism().map_or(4, usize::from));
+    let jobs = jobs.unwrap_or_else(|| larp_core::processors().map_or(4, usize::from));
     ensure!(jobs > 0, "jobs must be positive");
     let paths = manifest_inputs(crate::default_paths(paths)?);
     let scratch = unique_directory(&std::env::temp_dir())?;

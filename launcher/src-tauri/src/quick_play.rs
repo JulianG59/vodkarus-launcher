@@ -73,9 +73,16 @@ impl Session {
             return Action::None;
         }
         let failed = status["failed"] == true;
+        // The native renderer prepares before its first game, which takes minutes.
+        // Only the launcher's window can say so.
+        let prepares = !finished && status["total"].as_u64().is_some_and(|total| total > 0);
         // Keep the complete process-status, including startupError and any
         // future diagnostics, for exactly one bootstrap of the normal UI.
         self.pending = Some(status);
+        if prepares && self.phase == Phase::Hidden {
+            self.phase = Phase::Opening;
+            return Action::Open;
+        }
         if !finished || self.phase == Phase::Opening {
             return Action::None;
         }
@@ -285,6 +292,18 @@ mod tests {
         .unwrap();
         assert!(forwarded().unwrap_err().contains("update"));
         assert_eq!(std::fs::read(path).unwrap(), original);
+    }
+
+    #[test]
+    fn a_long_preparation_brings_the_window_and_a_game_does_not() {
+        let mut session = Session { phase: Phase::Hidden, ..Session::default() };
+        let running = json!({"active": true, "message": "Game running", "done": null, "total": null});
+        assert_eq!(session.observe(running), Action::None);
+        let preparing = json!({"active": true, "message": "Preparing", "done": 64, "total": 25905});
+        assert_eq!(session.observe(preparing.clone()), Action::Open);
+        assert_eq!(session.observe(preparing.clone()), Action::None);
+        assert_eq!(session.take_status(), Some(preparing));
+        assert!(session.phase == Phase::Visible);
     }
 
     #[test]

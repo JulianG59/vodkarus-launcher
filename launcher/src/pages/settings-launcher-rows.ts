@@ -10,6 +10,7 @@ import { state } from '../state'
 import { renderSwitch } from '../ui'
 import { views } from '../views'
 import { keepNews } from '../whats-new'
+import { crashReports } from '../reports'
 
 let savingWindowState: boolean | undefined
 let editingShortcut = false
@@ -48,6 +49,16 @@ export function renderLauncherRows(): string {
         ${renderSwitch('launcher', 'rememberWindowState', 'Remember window size and maximized state', checked, savingWindowState !== undefined)}
       </div>
     </div>
+    ${state.boot?.reports ? `<div class="setting-row" data-row-key="crashReports">
+      <div class="setting-info">
+        <label class="setting-label" for="launcher-crashReports">${tx('Send crash reports')}</label>
+        <p class="setting-desc">${tx('After a crash, sends a report with your PC’s parts, your settings and the log to the developers. Names and paths are removed.')}</p>
+      </div>
+      <div class="setting-control-cell">
+        <button type="button" class="btn sm" data-action="send-report">${tx('Send a report')}</button>
+        ${renderSwitch('launcher', 'crashReports', 'Send crash reports', crashReports() === true)}
+      </div>
+    </div>` : ''}
     <div class="setting-row" data-row-key="playtime">
       <div class="setting-info">
         <span class="setting-label">${tx('Total playtime')}</span>

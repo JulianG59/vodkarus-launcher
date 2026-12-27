@@ -432,6 +432,15 @@ fn download_verified_zip(
     info: &UpdateInfo,
     dir: &Path,
 ) -> Result<NamedTempFile> {
+    download_verified(client, info, dir, &|stage, message, bytes, total| emit_progress(app, stage, message, bytes, total))
+}
+
+fn download_verified(
+    client: &Client,
+    info: &UpdateInfo,
+    dir: &Path,
+    tell: &dyn Fn(&str, String, u64, Option<u64>),
+) -> Result<NamedTempFile> {
     let asset_url = info
         .asset_url
         .as_deref()
@@ -450,8 +459,7 @@ fn download_verified_zip(
         "Refusing checksums from an unknown host"
     );
 
-    emit_progress(
-        app,
+    tell(
         "checking",
         format!("Fetching checksums for v{}…", info.latest_version),
         0,
@@ -468,8 +476,7 @@ fn download_verified_zip(
     let expected_hash = parse_checksum(&sums_text, ASSET_NAME)
         .with_context(|| format!("SHA256SUMS.txt did not contain a SHA-256 entry for {ASSET_NAME}"))?;
 
-    emit_progress(
-        app,
+    tell(
         "downloading",
         format!("Downloading Vodkarus v{}…", info.latest_version),
         0,
@@ -511,8 +518,7 @@ fn download_verified_zip(
         temp.write_all(&buffer[..n])
             .context("Writing update archive")?;
         if last_emit.elapsed() >= Duration::from_millis(100) {
-            emit_progress(
-                app,
+            tell(
                 "downloading",
                 format!("Downloading Vodkarus v{}…", info.latest_version),
                 downloaded,
@@ -527,10 +533,9 @@ fn download_verified_zip(
     temp.flush().context("Flushing update archive")?;
     temp.as_file_mut().seek(SeekFrom::Start(0))?;
 
-    emit_progress(
-        app,
+    tell(
         "verifying",
-        "Verifying SHA-256 checksum…",
+        "Verifying SHA-256 checksum…".to_owned(),
         downloaded,
         total,
     );
@@ -578,6 +583,13 @@ fn update_shader_name(name: &str) -> bool {
         )
 }
 
+/// The native renderer's folder in a release (`scripts/build-release.ps1`): its
+/// programs and what has to be said of them.
+const NATIVE_FILES: [&str; 9] = [
+    "vodka-native.exe", "hustler.exe", "hustler_game.dll", "shadermaker.exe", "packtool.exe",
+    "README.md", "NOTICE.md", "CREDITS.md", "THIRD-PARTY-LICENSES.txt",
+];
+
 /// Relative path allowed to be extracted from a Vodkarus release archive.
 /// Never touches `data/`, `cache/`, runtime DLL folders, `launcher-config.json`, or game files.
 fn allowed_release_entry(raw: &str) -> Option<PathBuf> {
@@ -615,6 +627,7 @@ fn allowed_release_entry(raw: &str) -> Option<PathBuf> {
             "Outfit-OFL.txt" | "D3D12MA-LICENSE.txt" | "D3D12MA-NOTICES.txt"
                 | "NIS-LICENSE.txt" | "VI-Ultrawide-CREDITS.txt"
         ) => Some(clean),
+        ("native", Some(file)) if iter.next().is_none() && NATIVE_FILES.contains(&file.as_os_str().to_str()?) => Some(clean),
         ("shader-replace", Some(file)) => {
             let name = file.as_os_str().to_str()?;
             if name == "nvidia-od" {
@@ -948,6 +961,44 @@ pub fn install_and_restart(app: &AppHandle, base: &Path, core_exe: &Path, versio
     drop(transaction);
     app.exit(0);
     Ok(info)
+}
+
+/// Fetches the native renderer of this very version. Launchers up to 1.1.1 did
+/// not know its folder and left it out of the update.
+#[cfg(windows)]
+pub(crate) fn fetch_native(root: &Path, tell: &dyn Fn(u64, Option<u64>)) -> Result<()> {
+    let info = history::release(Source::GitHub, Some(&format!("v{CURRENT_VERSION}")))?;
+    let client = http_client(Duration::from_secs(300))?;
+    let temp = download_verified(&client, &info, root, &|_, _, bytes, total| tell(bytes, total))?;
+    let files = native_files(temp.reopen().context("Reopening the downloaded release")?)?;
+    let staging = tempfile::tempdir_in(root)?;
+    for (name, bytes) in &files {
+        std::fs::write(staging.path().join(name), bytes).with_context(|| format!("Writing {name}"))?;
+    }
+    let folder = root.join("native");
+    let _transaction = begin_file_transaction()?;
+    std::fs::create_dir_all(&folder).with_context(|| format!("Creating {}", folder.display()))?;
+    for (name, _) in &files {
+        std::fs::rename(staging.path().join(name), folder.join(name)).with_context(|| format!("Writing native/{name}"))?;
+    }
+    Ok(())
+}
+
+/// The native renderer's files out of a release, all of them or an error.
+#[cfg(windows)]
+fn native_files(archive: File) -> Result<Vec<(&'static str, Vec<u8>)>> {
+    let mut archive = ZipArchive::new(archive).context("Opening the downloaded release")?;
+    NATIVE_FILES
+        .into_iter()
+        .map(|name| {
+            let member = archive.by_name(&format!("native/{name}")).with_context(|| format!("The release has no native/{name}"))?;
+            ensure!((1..=MAX_RELEASE_MEMBER).contains(&member.size()), "native/{name} has an unexpected size");
+            let (size, mut bytes) = (member.size(), Vec::with_capacity(member.size() as usize));
+            member.take(size + 1).read_to_end(&mut bytes).with_context(|| format!("Extracting native/{name}"))?;
+            ensure!(bytes.len() as u64 == size, "native/{name} has an unexpected size");
+            Ok((name, bytes))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -1667,6 +1718,35 @@ mod tests {
         install::apply(package(false), root, None, |_| Ok(())).unwrap();
         assert!(sidecars.iter().all(|name| !root.join(name).exists()));
         assert!(root.join(format!("{stem}.dxil")).is_file());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_native_folder_updates_and_comes_whole_or_not_at_all() {
+        let archive = |names: &[&str]| {
+            let mut zip = zip::ZipWriter::new(tempfile::tempfile().unwrap());
+            for name in names {
+                zip.start_file(format!("native/{name}"), zip::write::SimpleFileOptions::default()).unwrap();
+                zip.write_all(name.as_bytes()).unwrap();
+            }
+            zip.finish().unwrap()
+        };
+        let found = native_files(archive(&NATIVE_FILES)).unwrap();
+        assert_eq!(found.len(), NATIVE_FILES.len());
+        assert!(found.iter().all(|(name, bytes)| name.as_bytes() == bytes));
+        let missing = native_files(archive(&NATIVE_FILES[1..])).unwrap_err();
+        assert!(missing.to_string().contains("vodka-native.exe"));
+        for name in NATIVE_FILES {
+            assert_eq!(allowed_release_entry(&format!("native/{name}")), Some(Path::new("native").join(name)));
+        }
+        for other in ["native/larp.exe", "native/data/x", "native/hustler.exe/x", "native/../hustler.exe", "native", "native/render.pack"] {
+            assert_eq!(allowed_release_entry(other), None, "{other}");
+        }
+        // What the release build packs is what is unpacked.
+        let script = include_str!("../../../scripts/build-release.ps1");
+        for name in NATIVE_FILES {
+            assert!(script.contains(&format!("'{name}'")) || script.contains(&format!("'native/{name}'")), "{name}");
+        }
     }
 
     #[test]

@@ -801,7 +801,7 @@ pub fn prepare_shaders(paths: Vec<PathBuf>, mode: PrepareMode, jobs: Option<usiz
     println!("containers   scanning for shaders");
     let _ = std::io::stdout().flush();
 
-    let logical = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let logical = larp_core::processors().map_or(4, |n| n.get());
     // This pool starts before discovery, so unlike a batch it cannot cap
     // an excessive --jobs value by the number of containers in advance.
     let amd = emit::host_is_amd();

@@ -19,6 +19,8 @@ const profiles = [
     hint: 'Best mix of sharpness and FPS.' },
   { id: 'quality', label: 'Quality', mode: 'quality', draw: '100%', density: '100%',
     hint: 'Full draw distance, crowds, and sharp upscaling.' },
+  { id: 'max-quality', label: 'Max Quality', mode: 'native', draw: '125%', density: '100%',
+    hint: 'Full resolution and more distant detail. For high-end cards.' },
 ]
 
 // Detail overrides adapted on 2026-12-17 from recompdev/tequila v0.3.0
@@ -161,28 +163,36 @@ export function smartFrameGeneration(enabled = true): GraphicsPreset {
   }
 }
 
+// A preset leaves frame generation as the player has it: it adds delay, and
+// DLSS frame generation is part of the most reported driver crash.
 export function graphicsPresets() {
   const nvidia = isNvidiaGpu()
-  const fg = smartFrameGeneration()
   const pins = presetOverrides()
   return profiles.map(profile => {
     const settings: Values = {
-      ...fg.settings,
       upscaler: nvidia ? 'dlss' : 'fsr', upscaler_mode: profile.mode,
       texture_detail: profile.id === 'max-fps' ? '1 level down' : 'full',
       draw_scale: profile.draw, lod_scale: 'default',
       crowd_density: profile.density, traffic_density: profile.density,
     }
     for (const key of pins) delete settings[key]
-    return { ...profile, launch: fg.launch, settings }
+    return { ...profile, launch: {}, settings }
   })
 }
 
-// Frame generation is independently adjustable and runtime availability can change.
 export function matchesPreset({ settings }: GraphicsPreset): boolean {
   return !state.hardwarePending &&
-    Object.entries(settings).every(([key, value]) =>
-      key === 'frame_generation' || key === 'frame_generator' || settingValue(key) === value)
+    Object.entries(settings).every(([key, value]) => settingValue(key) === value)
+}
+
+/** Where the Performance tier clearly helps and keeps the picture clean: cards of up
+ * to 8 GB, and processors of up to 12 threads (on 6 cores it made 74 instead of about 60 FPS). */
+export function recommendedTier(): { id: string, why: string } | undefined {
+  const bytes = state.hardware?.vramBytes
+  const threads = state.hardware?.logicalCores
+  if (bytes != null && bytes > 0 && bytes < 8.5 * 2 ** 30) return { id: 'performance', why: 'Recommended for 8 GB' }
+  if (threads != null && threads > 0 && threads <= 12) return { id: 'performance', why: 'Recommended for your CPU' }
+  return undefined
 }
 
 export function needsMoreVram(id: string): boolean {
@@ -260,16 +270,20 @@ export function customPreset(): GraphicsPreset | undefined {
   const key = mixKey()
   try {
     const saved = JSON.parse(sessionMixes.get(key) ?? localStorage.getItem(key) ?? 'null')
-    if (typeof saved?.launch?.useMfgUnlocker !== 'boolean' || !saved.settings) return
+    if (!saved?.settings) return
     // Only restore keys still owned by a tier, excluding current Linux pins.
     const settings: Values = {}
-    for (const name of Object.keys(graphicsPresets()[0].settings)) {
-      if (!Object.hasOwn(saved.settings, name) && ['upscaler', 'upscaler_mode', 'frame_generation'].includes(name)) continue
+    const pins: string[] = presetOverrides()
+    // Up to 1.1.2 Beta 2 the tiers switched frame generation too. A mix saved then gives it back.
+    const earlier = ['frame_generator', 'frame_generation'].filter(name => Object.hasOwn(saved.settings, name) && !pins.includes(name))
+    for (const name of [...Object.keys(graphicsPresets()[0].settings), ...earlier]) {
+      if (!Object.hasOwn(saved.settings, name) && ['upscaler', 'upscaler_mode'].includes(name)) continue
       const value = saved.settings[name]
       if (typeof value !== 'string' || !value || /[\r\n\0]/.test(value)) return
       settings[name] = value
     }
-    return { launch: { useMfgUnlocker: saved.launch.useMfgUnlocker }, settings }
+    const unlocker = saved.launch?.useMfgUnlocker
+    return { launch: typeof unlocker === 'boolean' ? { useMfgUnlocker: unlocker } : {}, settings }
   } catch {
     return undefined
   }

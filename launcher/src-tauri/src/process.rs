@@ -24,6 +24,10 @@ use crate::config::GAME_EXE;
 mod diagnose;
 use diagnose::*;
 mod environment;
+#[cfg(windows)]
+mod native;
+#[cfg(windows)]
+pub(crate) use native::EXE as NATIVE_EXE;
 use crate::platform::LaunchContext;
 #[cfg(target_os = "linux")]
 pub(crate) use environment::dry_check;
@@ -74,6 +78,8 @@ struct Status {
     message: String,
     done: Option<u64>,
     total: Option<u64>,
+    /// The game is to start in this run, but shaders are being prepared for it first.
+    preparing: bool,
     failed: bool,
     cancelled: bool,
     startup_error: Option<StartupError>,
@@ -120,6 +126,8 @@ mod tests_linux;
 #[cfg(windows)]
 pub(crate) fn benchmark_command(mut config: Config) -> Result<Command> {
     config.validate()?;
+    // VIrage measures the normal renderer. It has no way into the other one.
+    config.launch.renderer = config::RENDERERS[0].into();
     let ctx = LaunchContext::new(&mut config, Kind::Play)?;
     let root = runtime_dir(&config.paths.larp_exe)?;
     configure_for_vendor(&mut config, Kind::Play, crate::hardware::detect().vendor_id)?;

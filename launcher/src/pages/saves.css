@@ -57,6 +57,37 @@
   font: 12px/1.6 var(--font-mono);
   user-select: text;
 }
+.report-dialog label { display: block; margin-top: 14px; font-size: 13px; font-weight: 600; }
+.report-dialog textarea {
+  width: 100%;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--raise);
+  color: var(--fg);
+  font: inherit;
+  font-size: 14px;
+  resize: vertical;
+}
+.report-dialog textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.report-view { margin-top: 14px; font-size: 13px; }
+.report-view summary { cursor: pointer; font-weight: 600; }
+.report-view pre {
+  margin: 8px 0 0;
+  padding: 10px;
+  max-height: 30vh;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  font: 11px/1.5 var(--font-mono);
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.report-dialog .report-error { color: var(--danger); }
+.report-dialog .report-error:empty { display: none; }
 .save-confirm .save-warning {
   padding: 10px 12px;
   border-radius: var(--radius-md);

@@ -24,6 +24,9 @@ pub struct Hardware {
     pub display_width: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_height: Option<u32>,
+    /// Whether programs can write straight into the card's memory; `None`: not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resizable_bar: Option<bool>,
     pub logical_cores: usize,
     pub os: String,
     pub driver: Option<String>,
@@ -334,6 +337,7 @@ mod tests {
                 vram_bytes: None,
                 display_width: None,
                 display_height: None,
+                resizable_bar: None,
                 logical_cores: 8,
                 os: "Windows".into(),
                 driver: None,

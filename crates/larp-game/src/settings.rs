@@ -33,6 +33,8 @@ pub enum Target {
     /// The driver's low latency mode (`larp_gpu::reflex`): 0 off, 1 on,
     /// 2 on with boost.
     Reflex,
+    /// AMD Radeon Anti-Lag 2 (`larp_gpu::antilag`): 0 off, 1 on.
+    AntiLag,
     /// Experimental NVIDIA Reflex 2 Frame Warp: 0 off (default), 1 on.
     FrameWarp,
     /// The most Frame Warp turns a frame, in degrees
@@ -184,6 +186,7 @@ impl Target {
             Target::NeuralRenderingPreset => Some("auto"),
             Target::Sharpener => Some("rcas"),
             Target::Reflex => Some("on"),
+            Target::AntiLag => Some("off"),
             Target::FrameWarp => Some("off"),
             Target::FrameWarpReach => Some("1.9"),
             Target::FramePacing => Some("on"),
@@ -253,6 +256,7 @@ impl Target {
             Target::Field { .. } | Target::OutputSize { .. } | Target::DrawScale => true,
             Target::UpscalerScale
             | Target::Reflex
+            | Target::AntiLag
             | Target::FrameWarp
             | Target::FrameWarpReach
             | Target::FramePacing
@@ -565,6 +569,15 @@ pub fn aspect_group(w: u32, h: u32) -> Option<Aspect> {
         let (a, b) = (u64::from(w) * y, u64::from(h) * x);
         (a.max(b) * 100 <= a.min(b) * 103).then_some(group)
     })
+}
+
+/// Whether a 3840x2160 output gets a separate interface plane too
+/// (`LARP_4K_UI_PLANE=1`), as every other size has. The scene plane then has no
+/// interface in it, which Reflex 2 Frame Warp needs. Off by default: the title
+/// draws its interface into the 4K picture itself and needs 64 MiB less.
+pub fn plane_at_4k() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LARP_4K_UI_PLANE").is_ok_and(|v| v.trim() == "1"))
 }
 
 /// The largest the title's UI plane (its second set of back buffers) gets
@@ -1310,6 +1323,16 @@ pub const SETTINGS: &[Setting] = &[
         choices: &[c("off", 0.0), c("on", 1.0), c("boost", 2.0)],
         when: When::Now,
         env: Some("LARP_REFLEX"),
+    },
+    Setting {
+        key: "anti_lag",
+        page: Page::Picture,
+        label: "AMD Anti-Lag 2",
+        about: "The driver starts each frame's game tick as late as the card can take the frame, so what the pad does shows sooner. AMD cards. Off by itself while frame generation runs.",
+        target: Target::AntiLag,
+        choices: &[c("off", 0.0), c("on", 1.0)],
+        when: When::Now,
+        env: Some("LARP_ANTI_LAG"),
     },
     Setting {
         key: "frame_warp",

@@ -38,6 +38,8 @@ export interface Paths {
 
 export interface LaunchOptions {
   console: string
+  renderer: 'normal' | 'native'
+  resizableBar: boolean
   resolution: string
   skipIntro: boolean
   streamBudget: number | null
@@ -193,6 +195,8 @@ export interface Bootstrap {
   singleKeyActions: string[]
   definitions: Definition[]
   notice: string | null
+  /** This build knows where to send crash reports. */
+  reports?: boolean
 }
 
 export interface UpdateInfo {
@@ -235,6 +239,8 @@ export interface Hardware {
   gpu: string | null
   vendorId: number | null
   vramBytes: number | null
+  /** Absent where it is not known. */
+  resizableBar?: boolean
   driverVersion?: string
   additionalAdapters?: { gpu: string, vramBytes: number, driverVersion?: string }[]
   logicalCores: number
@@ -247,6 +253,8 @@ export interface ProcessStatus {
   message: string
   done: number | null
   total: number | null
+  /** The game is to start in this run, but shaders are being prepared for it first. */
+  preparing?: boolean
   failed: boolean
   cancelled: boolean
   startupError: 'agility' | 'gameBuild' | 'enhancedBarriers' | { d3d12: number } | null

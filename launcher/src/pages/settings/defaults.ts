@@ -12,6 +12,7 @@ import { applyUiScale, readUiScale, writeUiScale } from '../../scale'
 import { state } from '../../state'
 import { views } from '../../views'
 import { keepNews, setKeepNews } from '../../whats-new'
+import { crashReports, setCrashReports } from '../../reports'
 import { persistBindings, refreshBindings } from '../keybinds'
 import { setQuitGame } from '../quit-game'
 import { remapActionMoved, stageRemapReset } from '../remap'
@@ -43,6 +44,8 @@ export function changedSettings(sections: Section[]): Set<string> {
         if (!playPageOn()) changed.add(key)
       } else if (key === 'clearNews') {
         if (keepNews()) changed.add(key)
+      } else if (key === 'crashReports') {
+        if (state.boot.reports && crashReports()) changed.add(key)
       } else if (key === 'quitGame') {
         if (state.mods?.quitGame?.enabled) changed.add(key)
       } else if (key === 'bindings' || key === 'shaderReplace') {
@@ -162,6 +165,7 @@ export async function resetSetting(key: string, hooks: ResetHooks): Promise<void
   if (key === 'quitGame') return setQuitGame(false)
   if (key === 'longPage') setFixedPages(false)
   else if (key === 'clearNews') setKeepNews(false)
+  else if (key === 'crashReports') setCrashReports(false)
   else if (key === 'playPage') {
     setPlayPage(true)
     views.renderPane('Play')

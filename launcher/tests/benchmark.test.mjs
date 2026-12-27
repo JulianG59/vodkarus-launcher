@@ -167,3 +167,24 @@ test('Missing load counters explain how to rebuild them, other failures do not',
   page.error = 'Error: Windows load counters stopped responding'
   assert.match(renderBenchmark(), /role="alert"[\s\S]*lodctr/)
 })
+
+test('A PC too busy for the benchmark names the programs', () => {
+  const { page, renderBenchmark, renderDetail } = fixture({
+    backendText: String,
+    tx: (source, ...args) => args.reduce((text, arg, i) => text.replace(`{${i}}`, arg), source).replaceAll('<', '&lt;').replaceAll('>', '&gt;'),
+  })
+  const message = 'Background CPU/GPU load stayed above limits; see load.jsonl (VIrage failed (exit code: 16))'
+  const run = { id: 'a', passes: [], settings: {}, duration: 60, message, busy: [{ name: '<chrome>', percent: 12 }, { name: 'obs64', percent: 6 }] }
+  assert.match(renderDetail(run), /below 15% of the processor[\s\S]*&lt;chrome&gt; \(12%\), obs64 \(6%\)/)
+  assert.doesNotMatch(renderDetail({ ...run, busy: [] }), /Busiest programs/)
+  assert.doesNotMatch(renderDetail({ ...run, message: 'VIrage failed (exit code: 13)' }), /Busiest|below 15%/)
+  page.error = message
+  assert.match(renderBenchmark(), /role="alert"[\s\S]*below 15% of the processor/)
+})
+
+test('A closed game window is told apart from a crash during the flight', () => {
+  const { renderDetail } = fixture({ backendText: String })
+  const detail = code => renderDetail({ id: 'a', passes: [], settings: {}, duration: 60, message: `Victory exited during flyover (${code}) (VIrage failed (exit code: 13))` })
+  assert.match(detail(0), /The game window was closed/)
+  assert.doesNotMatch(detail(3221225477), /The game window was closed/)
+})

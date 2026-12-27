@@ -1,6 +1,7 @@
 aim_vignette
 alpha_transmission
 anisotropic_filtering
+anti_lag
 async_compute_enabled
 bvh_quality
 color_filter

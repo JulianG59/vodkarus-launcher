@@ -43,6 +43,8 @@ export interface BenchmarkRun {
   summary: BenchmarkSummary | null
   passes: { name: string; summary: BenchmarkSummary | null }[]
   vram: BenchmarkVram | null
+  /** What kept the PC too busy, with its share of the whole processor in percent. */
+  busy: { name: string; percent: number }[]
 }
 
 export interface BenchmarkOverview {

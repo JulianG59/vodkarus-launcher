@@ -168,6 +168,32 @@ fn manual_and_update_backups_preserve_dates_and_do_not_migrate_config() {
     assert_eq!(backup::list(&title).unwrap().len(), 3);
 }
 
+#[cfg(windows)]
+#[test]
+fn saves_are_copied_before_the_native_renderer_and_only_if_they_changed() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("data");
+    let title = data.join(TITLE);
+    before_native(&data).unwrap();
+    assert!(!data.exists(), "nothing to copy, nothing made");
+    write(&title.join(LEGACY), b"one");
+    before_native(&data).unwrap();
+    before_native(&data).unwrap();
+    let list = backup::list(&title).unwrap();
+    assert_eq!((list.len(), list[0].reason.as_str()), (1, "Before the native renderer"));
+    // Same length, other bytes.
+    write(&title.join(LEGACY), b"two");
+    before_native(&data).unwrap();
+    assert_eq!(backup::list(&title).unwrap().len(), 2);
+    write(&title.join(LEGACY).with_file_name("another"), b"two");
+    before_native(&data).unwrap();
+    let list = backup::list(&title).unwrap();
+    assert_eq!(list.len(), 3);
+    write(&title.join(LEGACY), b"broken by an experiment");
+    backup::restore(&title, &list[0].id).unwrap();
+    assert_eq!(fs::read(title.join(LEGACY)).unwrap(), b"two");
+}
+
 #[test]
 fn a_full_drive_is_named_with_the_way_out() {
     let error = |kind| anyhow::Error::from(io::Error::from(kind)).context("Copying");

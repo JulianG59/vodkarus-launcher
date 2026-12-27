@@ -209,8 +209,11 @@ fn pipeline_keys() {
     pin(
         "static sampler encoding",
         [section(SAMPLERS, "type Words =", "\n#[cfg(test)]")],
-        // The snapshot includes Wine priming (#3377). Native places and descriptor fields are unchanged.
-        "e627e777d017f6248386f11554199c4af3cb7c988aaa0f969c35b7ed230bae37",
+        // Includes Wine priming (#3377) and lock-free reads of primed places.
+        // The same generation, place order and per-run suffixes are covered by
+        // places_lookup_encodes_title_and_unlisted_with_generation and
+        // refused_priming_keeps_even_title_places_local_to_the_run.
+        "da9dfcbacb39f0bf435f7c9806c693976f1a01f4312c2c52e287da7d18c5d729",
     );
     // Identical keys still miss if the host bucket or payload format moves.
     pin(

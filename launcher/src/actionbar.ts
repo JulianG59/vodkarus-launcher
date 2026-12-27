@@ -8,6 +8,7 @@ import { updateShaderDrawer } from './pages/play'
 import { playWhenDone, shadersReady } from './preparation'
 import { el, formatDuration, tx } from './render'
 import { scene } from './scene'
+import { preparesShaders } from './shaderStats'
 import { state } from './state'
 import { esc } from './ui'
 import { updateMenu } from './updates'
@@ -122,7 +123,7 @@ function activityText(): string {
   if (state.stopping) return t('Stopping…')
   if (state.process?.active) {
     if (state.process.kind === 'profile') return t('NV Profile…')
-    if (state.process.kind === 'shaders') return t('Preparing shaders')
+    if (preparesShaders(state.process)) return t('Preparing shaders')
     const start = state.telemetry.startedAt
     return t('Running · {0}', start ? formatDuration(Date.now() - start) : '00:00')
   }
@@ -173,8 +174,8 @@ function updateActionbar(): void {
   const main = el<HTMLButtonElement>('topbar-launch')
   if (!main) return
   const active = !!state.process?.active
-  const playing = active && state.process?.kind === 'play'
-  const preparing = active && state.process?.kind === 'shaders'
+  const preparing = preparesShaders(state.process)
+  const playing = active && !preparing && state.process?.kind === 'play'
   // The Play handler joins an automatic download. Manual installs own the files exclusively.
   const joining = state.starting && !!state.runtimeAuto?.active && !state.runtimeAuto.canceling
   const blocked = state.editingProfile || state.stopping || (!joining && (state.starting || state.runtimeBusy)) ||
@@ -203,7 +204,8 @@ function updateActionbar(): void {
   if (now) now.textContent = missing ? label : joining ? t('Play now') : other || shadersReady() ? t('Play') : t('Play now (may stutter)')
   el<HTMLButtonElement>('prepare-play')!.disabled = !!state.runtimeBusy || !!state.runtimeAuto?.active || blocked || active || !firstRunReady() || !pathsReady('shaders', state.pathStates)
   el('shader-progress')!.hidden = !preparing
-  el('play-after-label')!.hidden = !preparing
+  // Native starts the game by itself.
+  el('play-after-label')!.hidden = !preparing || state.process?.kind === 'play'
   const after = el<HTMLInputElement>('play-after')!
   after.checked = playWhenDone()
   after.disabled = !firstRunReady() || state.stopping

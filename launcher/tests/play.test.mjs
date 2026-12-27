@@ -3,7 +3,7 @@ import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import { hdrSliderFields } from '../src/controls.ts'
-import { ShaderStats } from '../src/shaderStats.ts'
+import { ShaderStats, preparesShaders } from '../src/shaderStats.ts'
 import { launcherScript, statements } from './launcher-source.mjs'
 
 // Exercise the actual page logic, mocking only the host, storage and queues.
@@ -11,26 +11,29 @@ const names = ['gameFileWarning', 'runtimeInstallStatus', 'runtimePercent', 'sel
   'showFirstRun', 'requiredSetupFailure', 'firstRunReady', 'firstRunPlayHint', 'firstRunSubtitle',
   'settingValue', 'formatChoiceLabel', 'beginPreparation', 'finishPreparation',
   'setPlayWhenDone', 'playWhenDone', 'preparationInputs', 'preparationPaths', 'shadersReady', 'isPlaying',
+  'preparedFor', 'keptPreparations', 'keepPreparation', 'keptReady',
   'playHeading', 'homeText', 'statusText', 'activityText', 'updateTopbarLiveChip', 'updateActionbar', 'updateShaderDrawer', 'runtimeNote', 'dlssFgStackState',
   'requestPlayAfterFocus', 'renderFactsBarInner']
-const variables = ['TITLE_CASE', 'activeInputs', 'preparedProfiles', 'preparedInputs', 'launchAfter', 'focusAfterStart']
+const variables = ['TITLE_CASE', 'activeInputs', 'preparedProfiles', 'preparedInputs', 'launchAfter', 'focusAfterStart', 'PREPARED_KEY']
 const parts = statements.filter(node =>
   (ts.isFunctionDeclaration(node) && names.includes(node.name?.text)) ||
   (ts.isVariableStatement(node) && variables.includes(node.declarationList.declarations[0].name.getText())))
 assert.equal(parts.length, names.length + variables.length)
 const script = launcherScript(parts.map(node => node.getText().replace(/^export /, '')).join('\n'))
 
-function fixture(nvidia = true) {
+function fixture(nvidia = true, storage = new Map()) {
   const elements = {}
   const writes = []
   const state = {
     mirrorHome() {}, otherBuild: () => state.build, missingBuild: () => state.build?.installed === false ? state.build : undefined, buildTitle: build => build.name + ' ' + build.version,
     buildActivity: () => state.buildDownload ? 'Downloading Coroq' : '', buildDownloadLabel: build => state.buildDownload ? 'Cancel' : 'Download ' + build.name, graphicsSummary: () => 'Series S, DLSS Quality, 1920×1080', listSeparator: () => ', ',
     graphicsPresets: () => [{ label: 'Balanced' }], matchesPreset: () => state.preset ?? true,
-    hdrSliderFields, elements, writes, hardware: { arch: 'ada' },
+    hdrSliderFields, elements, writes, hardware: { arch: 'ada', gpu: 'GPU', driverVersion: '1' },
+    boot: { appVersion: '1.0.0' }, pathStates: { cacheDir: { state: 'ok' } }, storage,
+    localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => { storage.set(key, value) } },
     ready: true, hardwarePending: false, values: { frame_rate: '40' }, pendingSettingWrites: {},
     config: { launch: { console: 'series-s', resolution: '1920x1080' }, paths: { cacheDir: 'cache' } },
-    shaderStats: new ShaderStats(), telemetry: { startedAt: 1000 }, Date: { now: () => 11000 },
+    preparesShaders, shaderStats: new ShaderStats(), telemetry: { startedAt: 1000 }, Date: { now: () => 11000 },
     setupChecks: [], selectedRuntimes: () => ({ pending: [], recommended: [] }),
     isNvidiaGpu: () => nvidia, compactGpuName: () => 'GPU', refreshSettingsViewPreservingFocus() {},
     el: id => elements[id], icons: { play: 'play', stop: 'stop', check: 'check', warn: 'warn', clock: 'clock' }, esc: String, tx: (...args) => state.t(...args),
@@ -60,6 +63,35 @@ test('Play when done is consumed once and only a successful current run establis
   assert.equal(s.finishPreparation(), false)
   s.values.depth_of_field = 'off'
   assert.equal(s.shadersReady(), false)
+})
+
+test('prepared shaders are still ready after the launcher is started again', () => {
+  const prepared = () => {
+    const storage = new Map(), s = fixture(true, storage)
+    s.process = { kind: 'shaders', active: false }
+    s.shaderStats.ingest('prepared 5/5 shaders (3 cached, 2 newly translated, 3 pipelines, 0 skipped)')
+    s.beginPreparation()
+    s.finishPreparation()
+    return storage
+  }
+  const again = fixture(true, prepared())
+  assert.equal(again.shadersReady(), true)
+  assert.equal(again.shadersReady('series-s'), true)
+  assert.equal(again.shadersReady('series-x'), false)
+  for (const change of [
+    s => { s.boot.appVersion = '1.0.1' }, s => { s.hardware.driverVersion = '2' }, s => { s.hardware.gpu = 'Other' },
+    s => { s.hardware = undefined }, s => { s.config.paths.cacheDir = 'moved' }, s => { s.values.depth_of_field = 'off' },
+    s => { s.pathStates.cacheDir.state = 'missing' }, s => { s.beginPreparation() }, s => { s.config.launch.renderer = 'native' },
+  ]) {
+    const s = fixture(true, prepared())
+    change(s)
+    assert.equal(s.shadersReady(), false, String(change))
+  }
+  for (const broken of ['', 'no', '[]', 'null']) assert.equal(fixture(true, new Map([['vodka.prepared-shaders', broken]])).shadersReady(), false)
+  const refused = fixture()
+  refused.localStorage = { getItem() { throw new Error('off') }, setItem() { throw new Error('off') } }
+  refused.beginPreparation()
+  assert.equal(refused.shadersReady(), false)
 })
 
 test('Benchmark remembers successful preparation for each profile and matching inputs', () => {
@@ -433,4 +465,14 @@ test('another build asks for its download, shows progress and then plays', () =>
   assert.equal(s.elements['topbar-launch'].innerHTML, 'play<span>Play</span>')
   assert.equal(s.elements['launch-now'].textContent, 'Play')
   assert.deepEqual([...s.statusText()], ['Ready to play', 'Coroq 1.5.1'])
+})
+
+test('a native start shows its shader preparation, then the running game', () => {
+  const s = fixture()
+  s.process = { active: true, kind: 'play', preparing: true, done: 1, total: 4 }
+  assert.deepEqual([...s.playHeading()], ['Preparing shaders', 'The game starts when preparation finishes.'])
+  assert.match(s.statusText()[0], /^Preparing shaders/)
+  s.process = { active: true, kind: 'play', preparing: false, done: null, total: null }
+  assert.equal(s.playHeading()[0], 'Playing')
+  assert.match(s.statusText()[0], /^Running/)
 })

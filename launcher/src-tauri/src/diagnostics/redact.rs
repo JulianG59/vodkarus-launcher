@@ -9,7 +9,7 @@ static EXTENDED: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)/{2,}\?/+(?:unc/+)?").unwrap());
 static OTHER_PATH: LazyLock<Regex> = LazyLock::new(|| {
     // A masked address inside a path must not expose the rest of it.
-    Regex::new(r#"(?i)(?:[a-z]:/+|//+|(?:^|[\s=:(\["'])/(?:<ADDRESS>|[^/])|(?:^|[\s=:(\["'])~/)(?:<ADDRESS>|[^"<>\r\n])*"#)
+    Regex::new(r#"(?i)(?:[a-z]:/+|//+|(?:^|[\s=:(\["'])/(?:<ADDRESS>|[^/\s])|(?:^|[\s=:(\["'])~/)(?:<ADDRESS>|[^"<>\r\n])*"#)
         .unwrap()
 });
 // Also catch relative profile paths, and profiles below a configured drive root.
@@ -231,6 +231,14 @@ mod tests {
         ] {
             assert_eq!(s.line(input), expected, "{input}");
         }
+    }
+
+    #[test]
+    fn a_slash_between_words_is_no_path() {
+        let s = scrubber();
+        let text = "Game Assertion / Breakpoint (0x80000003): verify your game files";
+        assert_eq!(s.line(text), text);
+        assert_eq!(s.line("depth_of_field / motion_blur at /opt/some/file"), "depth_of_field / motion_blur at<PATH>");
     }
 
     #[test]

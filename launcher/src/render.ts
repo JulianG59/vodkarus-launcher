@@ -1,6 +1,6 @@
 import { closeDropdown, dropdownTarget, syncDropdowns } from './dropdown'
 import { backendText } from './backend-text'
-import {
+import { nativeBlocked, nvidiaDriver,
   allowsNative,
   automaticSwitchOptions,
   decorationResolution,
@@ -129,6 +129,10 @@ function compactGpuName(gpu: string | null | undefined): string {
 
 function isNvidiaGpu(): boolean {
   return vendor(state.hardware) === 'nvidia'
+}
+
+function isAmdGpu(): boolean {
+  return vendor(state.hardware) === 'amd'
 }
 
 // Keep workstation models and suffixes in sync with dlss/nr/runtime.rs.
@@ -319,6 +323,15 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
   if (key === 'allowTearing' && state.config.launch.vsync) {
     return { disabled: true, offHint: t('No effect while VSync is on. Turn off VSync to use it.') }
   }
+  // What the firmware has off no program can turn on. The saved choice stays.
+  if (key === 'resizableBar' && state.hardware?.resizableBar === false) {
+    return { disabled: true, offHint: t('Off in your BIOS, or your card, driver or Windows does not support it. Look for Resizable BAR or Smart Access Memory in the BIOS.') }
+  }
+  // Whoever has it on already can always go back.
+  if (key === 'renderer' && state.config.launch.renderer !== 'native') {
+    const why = nativeBlocked(state.hardware, state.config.launch.customEnv)
+    if (why) return { disabled: true, offHint: t(why) }
+  }
   if (key === 'shadow_smoothing' && ['default', 'low'].includes(settingValue('rt_local_shadows'))) {
     return { disabled: true, offHint: t('Needs {0} on {1} or higher.', t('Ray-traced local shadows'), t('Medium')) }
   }
@@ -333,6 +346,11 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
   const fgOff = fg === 'default' || fg === 'off'
   const gen = settingValue('frame_generator')
 
+  if (key === 'anti_lag') {
+    // A stale preference must always be switchable off.
+    if (settingValue('anti_lag') === 'on') return { disabled: false }
+    if (!isAmdGpu()) return { disabled: true, offHint: t('AMD Anti-Lag 2 requires an AMD graphics card.') }
+  }
   if (key === 'frame_warp' || key === 'frame_warp_reach') {
     // A saved conflict can be switched off, but its reach cannot be adjusted.
     const enabled = settingValue('frame_warp') === 'on'
@@ -398,6 +416,11 @@ function getFieldDimState(key: string): { disabled: boolean; offHint?: string } 
     if (sharp === 'off') {
       return { disabled: true, offHint: t('Only when Upscaler Sharpening is on.') }
     }
+  }
+  // Of 954 PCs with a 621 driver and a crash report, 340 had one inside that driver. With 617 it was 5 of 75.
+  if (key === 'frame_generation' && !fgOff && isNvidiaGpu() && (gen === 'dlss' || gen === 'default')) {
+    const driver = nvidiaDriver(state.hardware?.driverVersion)
+    if (driver >= 621) return { disabled: false, offHint: t('With driver {0}, the game often crashes while DLSS frame generation is on. In our crash reports, 617.42 crashes much less often.', driver.toFixed(2)) }
   }
   if (key === 'frame_generator') {
     if (fgOff) return { disabled: true, offHint: t('Turn on Frame Generation above to choose DLSS, FSR, or XeSS.') }
@@ -784,7 +807,7 @@ function renderLaunchFieldRow(field: LaunchFieldMeta, customControl?: string): s
         <span class="select-chevron">${icons.chevron}</span>
       </div>`
   } else if (field.control === 'toggle') {
-    const checked = Boolean(val) && !(field.key === 'useMfgUnlocker' && dim.disabled)
+    const checked = Boolean(val) && !(['useMfgUnlocker', 'resizableBar'].includes(field.key) && dim.disabled)
     controlHtml = renderSwitch('option', field.key, field.label, checked, dim.disabled)
   } else if (field.control === 'text') {
     cellClass += ' wide'

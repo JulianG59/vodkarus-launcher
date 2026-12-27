@@ -792,11 +792,20 @@ pub fn texture_drop_status() -> String {
 /// Price both texture and DEFAULT copy heap growth since the DXGI sample.
 /// Published and in-flight slab capacity are counted once in reserved().
 pub(crate) fn may_grow(bytes: u64) -> bool {
-    may_grow_after(look(), crate::texheap::bytes().map(|[heaps, _]| heaps), crate::ownedslab::reserved(), bytes)
+    may_grow_after(look(), bytes, || {
+        (crate::texheap::bytes().map(|[heaps, _]| heaps), crate::ownedslab::reserved())
+    })
 }
 
-fn may_grow_after(l: Look, heaps: Option<u64>, slabs: u64, bytes: u64) -> bool {
+fn may_grow_after(l: Look, bytes: u64, sample: impl FnOnce() -> (Option<u64>, u64)) -> bool {
     let Some(f) = l.figures else { return true };
+    // Growth since the look can only add to the charge. Even without
+    // frame generation headroom, this request may already be too large.
+    // Keep the live samples before the configured target on the full path.
+    if !fits_growth(f.base_target(), f.used, l.placed, 0, 0, bytes) {
+        return false;
+    }
+    let (heaps, slabs) = sample();
     let grown = heaps.map_or(0, |heaps| heaps.saturating_sub(l.heaps));
     fits_growth(f.target(), f.used, l.placed, grown, slabs.saturating_sub(l.slabs), bytes)
 }
@@ -1169,6 +1178,24 @@ mod tests {
     }
 
     #[test]
+    fn decisive_growth_checks_skip_live_samples() {
+        let no_sample = || panic!("unexpected live growth sample");
+        assert!(may_grow_after(Look::default(), u64::MAX, no_sample));
+        let f = Figures { budget: 8 * GIB, system: 8 * GIB, used: 6 * GIB };
+        let l = Look { figures: Some(f), placed: 1, ..Look::default() };
+        let room = f.base_target() - f.used - l.placed;
+        assert!(!may_grow_after(l, room + 1, no_sample));
+        assert!(!may_grow_after(l, u64::MAX, no_sample));
+
+        let mut sampled = false;
+        assert!(!may_grow_after(l, room, || {
+            sampled = true;
+            (Some(1), 0)
+        }));
+        assert!(sampled);
+    }
+
+    #[test]
     fn heap_growth_check_counts_copies_admitted_since_the_look() {
         let f = Figures { budget: 8 * GIB, system: 8 * GIB, used: 6 * GIB };
         let room = f.target() - f.used;
@@ -1177,11 +1204,11 @@ mod tests {
         let at_look = GIB;
         let heaps = Some(at_look + grown);
         let mut l = Look { figures: Some(f), heaps: at_look, ..Look::default() };
-        assert!(may_grow_after(l, heaps, 0, room - grown));
+        assert!(may_grow_after(l, room - grown, || (heaps, 0)));
         l.placed = 1;
-        assert!(!may_grow_after(l, heaps, 0, room - grown));
-        assert!(may_grow_after(l, heaps, 0, room - grown - 1));
-        assert!(may_grow_after(Look::default(), heaps, u64::MAX, u64::MAX));
+        assert!(!may_grow_after(l, room - grown, || (heaps, 0)));
+        assert!(may_grow_after(l, room - grown - 1, || (heaps, 0)));
+        assert!(may_grow_after(Look::default(), u64::MAX, || (heaps, u64::MAX)));
     }
 
     #[test]
@@ -1190,11 +1217,11 @@ mod tests {
         let mut f = Figures { budget: 8 * GIB, system: 8 * GIB, used: 0 };
         f.used = f.target() - slab - 3;
         let l = Look { figures: Some(f), slabs: GIB, heaps: GIB, placed: 1, ..Look::default() };
-        assert!(may_grow_after(l, Some(GIB + 2), GIB, slab));
-        assert!(!may_grow_after(l, Some(GIB + 2), GIB + slab, slab));
-        assert!(may_grow_after(l, Some(GIB + 2), GIB + slab, 0));
-        assert!(!may_grow_after(l, Some(GIB + 2), GIB + slab, 1));
-        assert!(may_grow_after(l, Some(GIB + 2), 0, slab));
+        assert!(may_grow_after(l, slab, || (Some(GIB + 2), GIB)));
+        assert!(!may_grow_after(l, slab, || (Some(GIB + 2), GIB + slab)));
+        assert!(may_grow_after(l, 0, || (Some(GIB + 2), GIB + slab)));
+        assert!(!may_grow_after(l, 1, || (Some(GIB + 2), GIB + slab)));
+        assert!(may_grow_after(l, slab, || (Some(GIB + 2), 0)));
     }
 
     #[cfg(windows)]

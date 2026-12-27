@@ -96,6 +96,7 @@ pub(super) const MANAGED_LARP_ENV_KEYS: &[&str] = &[
     "LARP_NO_TEARING",
     "LARP_VSYNC",
     "LARP_ASYNC_COMPUTE",
+    "LARP_RESIZABLE_BAR",
     "LARP_WEATHER_FIX",
     "LARP_RAIN_FIX",
     "LARP_DS_TRIGGERS",
@@ -540,6 +541,9 @@ fn build_for_adapter(
     }
     if launch.vsync {
         child.env("LARP_VSYNC", "1");
+    }
+    if !launch.resizable_bar {
+        child.env("LARP_RESIZABLE_BAR", "off");
     }
     if !launch.async_compute {
         child.env("LARP_ASYNC_COMPUTE", "0");

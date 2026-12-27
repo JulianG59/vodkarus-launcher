@@ -24,6 +24,7 @@ export function renderQuitGameRow(): string {
       <div class="setting-info">
         <label class="setting-label" for="launcher-quitGame">${tx(label)}</label>
         <p class="setting-desc">${tx('Optional download. Saves, then closes the game.')}</p>
+        ${quit.installed ? `<p class="setting-desc"><bdi>${quit.ownVise ? '' : `VISE ${VISE}, `}NativeQuit ${NATIVE_QUIT}</bdi></p>` : ''}
       </div>
       <div class="setting-control-cell">
         ${changing && !quit.installed ? `<span class="runtime-detail" role="status">${tx('Downloading…')}</span>` : ''}

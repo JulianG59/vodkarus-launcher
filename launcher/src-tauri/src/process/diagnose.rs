@@ -171,6 +171,9 @@ pub(super) fn diagnose_exit(
     let startup = diagnostics.startup_error(kind, code, &tail);
     let mut crash = (kind == Kind::Play && !report.exit.success())
         .then(|| crash::classify(code, diagnostics, &tail, &stack, startup, vendor));
+    if let Some(card) = &mut crash {
+        card.place_from(crate::platform::recorded_crash);
+    }
     // Use the same rule for the Play card and the launcher log, before
     // falling back to generic access violation or paging file advice.
     let message = match &crash {
@@ -480,7 +483,7 @@ pub(super) fn diagnose_run(
             )
         }
         0xC000_0005 => {
-            if matches!(game_offset, Some(0x2215c35 | 0x23cf683)) {
+            if matches!(game_offset, Some(0x2215c35 | 0x23cf683 | 0x29e0880)) {
                 "30-Second Hang Watchdog (0xC0000005): A game frame or shader/pipeline compile stalled for over 30s. Click Play again — compiled shaders are already saved. If it happens mid-game, close heavy background apps and check crashes.log.".into()
             } else if module == "amdxc64.dll" {
                 "Crash (0xC0000005 in AMD shader compiler): Update your AMD Radeon driver, try Series S, and share launcher.log if the crash repeats.".into()
@@ -522,7 +525,7 @@ pub(super) fn diagnose_run(
                 "Game assertion at +0x2219650 (0x80000003). If you use Native/DLAA on Series S, try Quality or Performance. Otherwise check crashes.log for details.".into()
             } else if matches!(game_offset, Some(0x1ce6e13 | 0x29defb1 | 0x1330a44 | 0x1330a4a)) {
                 "Game Assertion (0x80000003): Corrupted or truncated .rpf archive in your game folder. Re-copy your game files.".into()
-            } else if matches!(game_offset, Some(0x2215c35 | 0x23cf683)) {
+            } else if matches!(game_offset, Some(0x2215c35 | 0x23cf683 | 0x29e0880)) {
                 "30-Second Hang Watchdog (0x80000003): First-time shader/pipeline compile took over 30s. Simply click Play again — compiled shaders are already saved!".into()
             } else {
                 "Game Assertion / Breakpoint (0x80000003): Check data\\7952987A\\crashes.log for the +0x offset, or verify your game files.".into()

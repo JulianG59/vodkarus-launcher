@@ -1,4 +1,4 @@
-//! `vodkarus.exe` carries the Vodkarus icon.
+//! `vodkarus.exe` carries the Vodkarus icon and says what it is.
 
 #[path = "../build_support/exe_icon.rs"]
 mod exe_icon;
@@ -58,4 +58,30 @@ fn the_runner_has_every_picture_of_the_icon() {
         let size = u32::from_le_bytes(from[8..12].try_into().unwrap()) as usize;
         assert_eq!(read(3, usize::from(to[12])), &ICO[at..at + size]);
     }
+}
+
+#[test]
+fn only_a_whole_version_is_written() {
+    for bad in ["", "1", "1.2", "1.2.3.4", "1.2.x", "70000.0.0"] {
+        assert!(exe_icon::with_version(Vec::new(), bad, &[]).is_none(), "{bad}");
+    }
+    assert_eq!(exe_icon::with_version(Vec::new(), "1.2.3-beta.4", &[("ProductName", "odd")]).unwrap().len() % 4, 0);
+}
+
+/// Windows itself reads the version back.
+#[cfg(all(windows, target_env = "msvc"))]
+#[test]
+fn the_runner_says_what_it_is() {
+    let script = format!(
+        "$v=(Get-Item -LiteralPath '{}').VersionInfo; $v.ProductName, $v.CompanyName, $v.FileVersion, $v.FileMajorPart, $v.FileMinorPart -join '|'",
+        env!("CARGO_BIN_EXE_vodkarus")
+    );
+    let out = std::process::Command::new("powershell.exe").args(["-NoProfile", "-Command", &script]).output().unwrap();
+    let version = env!("CARGO_PKG_VERSION");
+    let mut parts = version.split('.');
+    let (major, minor) = (parts.next().unwrap(), parts.next().unwrap());
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        format!("Vodkarus|Vodkarus|{version}|{major}|{minor}")
+    );
 }

@@ -14,6 +14,7 @@ pub(super) fn hardware_fixture() -> hardware::Hardware {
         vram_bytes: Some(8 << 30),
         display_width: None,
         display_height: None,
+        resizable_bar: None,
         logical_cores: 8,
     }
 }

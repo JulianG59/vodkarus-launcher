@@ -106,6 +106,7 @@ pub(super) fn turn_off(config: &Config) -> Result<()> {
         .plugins
         .iter()
         .chain(&vise.scripts)
+        .chain(vise.packages.iter().flat_map(|packages| &packages.items))
         .any(|p| p.enabled && !p.name.eq_ignore_ascii_case(PLUGIN));
     if vise.enabled && !used && vise.dir.join(MARK).exists() {
         set_vise_enabled(config, false)?;

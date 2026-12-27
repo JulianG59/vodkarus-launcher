@@ -1,4 +1,6 @@
 //! A local, opt-in report. Never send logs, paths or settings in the issue URL.
+mod evidence;
+mod frames;
 mod redact;
 #[cfg(test)]
 mod tests;
@@ -31,7 +33,7 @@ const MAX_LINE_BYTES: usize = 4096;
 // The core's own last words, such as why the graphics device was removed.
 const FAILURE_LINE_BYTES: usize = 8 * 1024;
 const SOURCE_BYTES: usize = 12 * 1024;
-const REPORT_BYTES: usize = 48 * 1024;
+pub(crate) const REPORT_BYTES: usize = 60 * 1024;
 // A snapshot holds allow-listed choices only. Cap it anyway.
 const SNAPSHOT_BYTES: usize = 4 * 1024;
 // "-- attempt #4294967295 --" and its newline.
@@ -158,6 +160,8 @@ pub(crate) struct History {
     attempts: u32,
     latest: Option<Attempt>,
     failed: Option<Attempt>,
+    evidence: evidence::Evidence,
+    frames: frames::Frames,
 }
 
 impl History {
@@ -231,6 +235,15 @@ impl History {
             self.crash = Some((attempt, crash.clone()));
         }
         for event in events {
+            // The title's crash reporter lists its own setup, 40 lines and
+            // more, right behind the crash.
+            if event.line.text.contains(" INFO title: BacktraceBreakpad:") {
+                continue;
+            }
+            if event.line.source == "stderr" {
+                self.evidence.record(attempt, &event.line.text);
+                self.frames.record(attempt, &event.line.text);
+            }
             let lines = &mut self.lines[event.category as usize];
             if lines.len() == MAX_LINES {
                 lines.pop_front();
@@ -435,6 +448,7 @@ fn launch_values(opt: &config::LaunchOptions) -> serde_json::Map<String, serde_j
         "vsync": opt.vsync, "allowTearing": opt.allow_tearing, "ultrawide": opt.ultrawide,
         "mipBias": opt.mip_bias, "streamBudget": opt.stream_budget, "cardBudget": opt.card_budget,
         "keptMipsMb": opt.kept_mips_mb, "subrenderWorkers": opt.subrender_workers,
+        "renderer": opt.renderer, "resizableBar": opt.resizable_bar,
         "gameDisplay": crate::displays::kind(&opt.game_display),
     }) else {
         unreachable!("an object literal")
@@ -591,9 +605,10 @@ fn report(
     devices.extend(memory_lines(hw, Some(&scrub)));
     let mut text = format!(
         "Vodkarus diagnostics\nLauncher {version} (build {launcher_build})\nRuntime {runtime} (build {})\n\
-         OS: {}\n{}\nLogical cores: {}\n",
+         OS: {}\nProcessor: {}\n{}\nLogical cores: {}\n",
         build.as_deref().unwrap_or(UNKNOWN),
         scrub.line(&hw.os),
+        crate::cpu::name().map_or_else(|| UNKNOWN.to_owned(), |name| scrub.line(&name)),
         devices.join("\n"),
         hw.logical_cores,
     );
@@ -691,6 +706,10 @@ fn report(
             .unwrap_or("none")
     );
     history.append_attempts(&mut text, &scrub, &current);
+    history.frames.append(&mut text);
+    if count > 0 {
+        history.evidence.append(&mut text, |line| scrub.line(line));
+    }
     history.append_logs(&mut text, &scrub, count);
     text.truncate(text.floor_char_boundary(REPORT_BYTES));
     text

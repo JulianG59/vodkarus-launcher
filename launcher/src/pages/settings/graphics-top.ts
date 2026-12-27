@@ -72,7 +72,7 @@ function drawArt(): void {
     draw.translate(-604, -575)
     draw.fillStyle = draw.strokeStyle = color
     draw.fill(path)
-    if (id === 'quality') {
+    if (id === 'quality' || id === 'max-quality') {
       draw.save()
       draw.clip(path)
       draw.globalCompositeOperation = 'destination-out'

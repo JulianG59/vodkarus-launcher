@@ -335,6 +335,9 @@ pub(super) struct Diagnostics {
     pub(super) low_memory: Option<Instant>,
     /// When the latest fault in `fault` was reported.
     pub(super) fault_at: Option<Instant>,
+    /// The player closed the game window (Alt+F4, the close button). What goes
+    /// wrong while the game then ends is no crash to explain or report.
+    pub(super) window_closed: bool,
 }
 
 impl Diagnostics {
@@ -387,6 +390,7 @@ impl Diagnostics {
             return;
         }
         self.observe_panic(line, lower);
+        self.window_closed |= kind == Kind::Play && lower.contains("title: suspending (window closed)");
         let trimmed = lower.trim();
         if let Some(file) = loaded_mod(trimmed) {
             self.mods.push(file.to_owned());

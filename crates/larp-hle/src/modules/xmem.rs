@@ -733,7 +733,7 @@ struct Slice {
 }
 
 /// A page the title holds: its section, and its place in it once it has
-/// one ([`Physical::slice`]).
+/// one ([`Physical::place`]).
 struct Page {
     section: Arc<Section>,
     place: Option<usize>,
@@ -850,23 +850,19 @@ impl Physical {
     /// place taken from the address ([`Physical::wanted`]) the section
     /// follows the addresses, and memory that is consecutive for the
     /// title is consecutive in the section.
-    fn slice(&mut self, page: usize, wanted: Option<usize>) -> Option<Slice> {
-        let p = self.pages.get_mut(&page)?;
-        let index = match p.place {
-            Some(index) => index,
-            None => {
-                let index = p.section.take(wanted);
-                p.place = Some(index);
-                index
-            }
-        };
-        Some(Slice { section: p.section.clone(), index })
+    fn place(&mut self, page: usize, wanted: Option<usize>) {
+        if let Some(p) = self.pages.get_mut(&page)
+            && p.place.is_none()
+        {
+            p.place = Some(p.section.take(wanted));
+        }
     }
 
-    /// Where `page` lives, if it has a place yet.
-    fn placed(&self, page: usize) -> Option<Slice> {
+    /// Borrow while probing. Only a run handed to the mapper needs
+    /// another reference to its section.
+    fn placed(&self, page: usize) -> Option<(&Arc<Section>, usize)> {
         let p = self.pages.get(&page)?;
-        Some(Slice { section: p.section.clone(), index: p.place? })
+        Some((&p.section, p.place?))
     }
 
     /// The place that keeps a page mapped at `address` in the order of
@@ -1131,14 +1127,14 @@ pub extern "system" fn XMemMapPhysicalPages(
     // SAFETY: the title passes `n` page numbers.
     let pages = unsafe { std::slice::from_raw_parts(pages, n) };
     // Pages mapped for the first time take their places by their
-    // addresses (`Physical::slice`).
+    // addresses (`Physical::place`).
     let wanted = physical.wanted(base);
     for (k, page) in pages.iter().enumerate() {
-        physical.slice(*page, wanted.map(|w| w + k));
+        physical.place(*page, wanted.map(|w| w + k));
     }
     let mut i = 0;
     while i < n {
-        let Some(first) = physical.placed(pages[i]) else {
+        let Some((section, index)) = physical.placed(pages[i]) else {
             tracing::warn!(page = pages[i], "XMemMapPhysicalPages: unknown page");
             return std::ptr::null_mut();
         };
@@ -1147,19 +1143,18 @@ pub extern "system" fn XMemMapPhysicalPages(
             .iter()
             .zip(1..)
             .take_while(|&(page, k)| {
-                physical.placed(*page).is_some_and(|s| {
-                    Arc::ptr_eq(&s.section, &first.section) && s.index == first.index + k
-                })
+                physical.placed(*page).is_some_and(|(other, at)| Arc::ptr_eq(other, section) && at == index + k)
             })
             .count();
-        if let Some(next) = pages.get(i + run).and_then(|page| physical.placed(*page)) {
-            let why = if Arc::ptr_eq(&next.section, &first.section) {
+        if let Some((next, _)) = pages.get(i + run).and_then(|page| physical.placed(*page)) {
+            let why = if Arc::ptr_eq(next, section) {
                 larp_gpu::ViewShort::Place
             } else {
                 larp_gpu::ViewShort::Section
             };
             larp_gpu::title_memory_view_short(why, 1);
         }
+        let first = Slice { section: section.clone(), index };
         if let Err(error) = map_joined(&mut physical, base + i * PAGE, run * PAGE, first) {
             drop(changing);
             drop(physical);
@@ -1203,7 +1198,7 @@ fn count_change(n: usize, map: bool) {
 /// For the alias pool's layout on the host and its diagnostics line
 /// (`larp_gpu::regions::pool_pages`, `log_pool`): each 64 KiB page of `[from, to)` a view shows now, as its address and
 /// the physical page it shows, named by its section and its place there
-/// ([`Physical::slice`]: one place for each page, kept while the page
+/// ([`Physical::place`]: one place for each page, kept while the page
 /// lives). The views are what is mapped, so nothing more is kept for it.
 /// `false`, with nothing listed, while a mapping call holds the table: the
 /// askers hold locks of `larp_gpu`'s and do not wait for one (a mapping
@@ -1214,6 +1209,13 @@ fn mapped_pages(from: usize, to: usize, out: &mut Vec<(usize, [usize; 2])>) -> b
         Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
         Err(std::sync::TryLockError::WouldBlock) => return false,
     };
+    collect_mapped_pages(&physical, from, to, out);
+    true
+}
+
+/// Append only page starts inside the requested window. Each view gives
+/// an exact count without reserving space for the holes between views.
+fn collect_mapped_pages(physical: &Physical, from: usize, to: usize, out: &mut Vec<(usize, [usize; 2])>) {
     let first = physical
         .views
         .range(..=from)
@@ -1222,31 +1224,42 @@ fn mapped_pages(from: usize, to: usize, out: &mut Vec<(usize, [usize; 2])>) -> b
         .map_or(from, |(&base, _)| base);
     for (&base, (len, slice)) in physical.views.range(first..to) {
         let section = Arc::as_ptr(&slice.section) as usize;
-        let mut at = if base < from { base + (from - base).next_multiple_of(PAGE) } else { base };
-        while at < (base + len).min(to) {
-            out.push((at, [section, slice.index + (at - base) / PAGE]));
-            at += PAGE;
+        if *len == PAGE && base >= from {
+            out.push((base, [section, slice.index]));
+            continue;
         }
+        let start = from.saturating_sub(base).div_ceil(PAGE);
+        let end = (*len).min(to - base).div_ceil(PAGE);
+        // Keep the growth pattern of individual pushes. Starting with an
+        // odd-sized run can otherwise inflate every subsequent doubling.
+        let count = end.saturating_sub(start);
+        if count > out.capacity() - out.len() {
+            out.reserve((out.len() + count).next_power_of_two() - out.len());
+        }
+        out.extend((start..end).map(|i| (base + i * PAGE, [section, slice.index + i])));
     }
-    true
 }
 
 /// Whether every page of `pages` is shown at `base` on, page after page, by
 /// the views mapped now: mapping them there again changes nothing.
 fn shown_already(physical: &Physical, base: usize, pages: &[usize]) -> bool {
+    let mut view = None;
     pages.iter().enumerate().all(|(k, page)| {
         let at = base + k * PAGE;
-        let Some(want) = physical.placed(*page) else {
+        let Some((section, index)) = physical.placed(*page) else {
             return false;
         };
-        physical
-            .views
-            .range(..=at)
-            .next_back()
-            .filter(|(start, (size, _))| at < *start + size)
-            .is_some_and(|(start, (_, slice))| {
-                Arc::ptr_eq(&slice.section, &want.section) && slice.index + (at - start) / PAGE == want.index
-            })
+        // Addresses increase and views never overlap. Keep the covering
+        // view for the rest of its pages while the table is held.
+        if view.is_none_or(|(end, _, _)| at >= end) {
+            let Some((&start, (size, slice))) = physical.views.range(..=at).next_back() else {
+                return false;
+            };
+            view = Some((start + size, start, slice));
+        }
+        view.is_some_and(|(end, start, slice)| {
+            at < end && Arc::ptr_eq(&slice.section, section) && slice.index + (at - start) / PAGE == index
+        })
     })
 }
 
@@ -2109,6 +2122,27 @@ mod joined_mapping_tests {
     });
 
     #[test]
+    fn probing_pages_borrows_the_section_and_checks_each_place() {
+        let mut table = Physical::default();
+        for (page, place) in [(1, Some(6)), (2, Some(7)), (3, None)] {
+            table.pages.insert(page, Page { section: SECTION.clone(), place });
+        }
+        table.views.insert(PAGE, (2 * PAGE, Slice { section: SECTION.clone(), index: 6 }));
+        table.place(1, Some(9));
+        let (section, index) = table.placed(1).unwrap();
+        assert!(std::ptr::eq(section, &table.pages[&1].section));
+        assert_eq!(index, 6);
+        assert!(shown_already(&table, PAGE, &[1, 2]));
+        table.views.insert(PAGE, (PAGE, Slice { section: SECTION.clone(), index: 6 }));
+        assert!(!shown_already(&table, PAGE, &[1, 2]));
+        table.views.insert(2 * PAGE, (PAGE, Slice { section: SECTION.clone(), index: 7 }));
+        assert!(shown_already(&table, PAGE, &[1, 2]));
+        for other in [1, 3, 4] {
+            assert!(!shown_already(&table, PAGE, &[1, other]));
+        }
+    }
+
+    #[test]
     fn empty_clears_exclude_adjacent_views_but_never_skip_an_intersection() {
         let mut table = Physical::default();
         let slice = || Slice { section: SECTION.clone(), index: 0 };
@@ -2130,6 +2164,42 @@ mod joined_mapping_tests {
             table.views.insert(12 * PAGE, (size, slice()));
             assert!(!empty_clear(&table, 14 * PAGE, 1));
         }
+    }
+
+    #[test]
+    fn pool_page_runs_keep_the_push_capacity_for_repeated_views() {
+        let mut table = Physical::default();
+        let mut expected = Vec::new();
+        for i in 0..32 {
+            let base = (i * 25 + 1) * PAGE;
+            table.views.insert(base, (24 * PAGE, Slice { section: SECTION.clone(), index: 0 }));
+            for j in 0..24 {
+                expected.push((base + j * PAGE, [Arc::as_ptr(&SECTION) as usize, j]));
+            }
+        }
+        let mut pages = Vec::new();
+        collect_mapped_pages(&table, 0, 801 * PAGE, &mut pages);
+        assert_eq!(pages, expected);
+        assert!(pages.capacity() <= expected.capacity());
+    }
+
+    #[test]
+    fn pool_page_runs_clip_to_page_starts_and_append_across_holes() {
+        let mut table = Physical::default();
+        let section = Arc::as_ptr(&SECTION) as usize;
+        table.views.insert(PAGE, (5 * PAGE, Slice { section: SECTION.clone(), index: 12 }));
+        table.views.insert(9 * PAGE, (PAGE, Slice { section: SECTION.clone(), index: 1 }));
+        let mut out = vec![(0, [0, 0])];
+        collect_mapped_pages(&table, PAGE + 1, 4 * PAGE, &mut out);
+        collect_mapped_pages(&table, 4 * PAGE + 1, 5 * PAGE, &mut out);
+        collect_mapped_pages(&table, 5 * PAGE, 9 * PAGE + 1, &mut out);
+        assert_eq!(out, [
+            (0, [0, 0]),
+            (2 * PAGE, [section, 13]),
+            (3 * PAGE, [section, 14]),
+            (5 * PAGE, [section, 16]),
+            (9 * PAGE, [section, 1]),
+        ]);
     }
 
     #[test]

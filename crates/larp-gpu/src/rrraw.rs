@@ -108,12 +108,23 @@ struct Seen {
 }
 
 impl Seen {
+    /// The previous frame can present between a prepass and its cull, which moves the sequence on by
+    /// one. The words still belong to this frame: every prepass replaces the pending ones.
     fn take_boot_prepass_rays(&mut self, frame: BootFrame) -> Option<(BootFrame, Arc<HostTexture>, [u32; 2])> {
-        if self.boot_prepass_rays.as_ref().is_some_and(|(pending, _, _)| *pending == frame) {
-            self.boot_prepass_rays.take()
-        } else {
-            None
-        }
+        take_boot_prepass_entry(&mut self.boot_prepass_rays, frame)
+    }
+}
+
+fn take_boot_prepass_entry<T, U>(
+    slot: &mut Option<(BootFrame, T, U)>,
+    frame: BootFrame,
+) -> Option<(BootFrame, T, U)> {
+    if slot.as_ref().is_some_and(|(pending, _, _)| {
+        pending.generation == frame.generation && matches!(frame.sequence.checked_sub(pending.sequence), Some(0 | 1))
+    }) {
+        slot.take()
+    } else {
+        None
     }
 }
 
@@ -2117,5 +2128,31 @@ mod tests {
         assert_eq!([float(&bytes, 0x190), float(&bytes, 0x90)], [1.5, 0.25]);
         assert_eq!(float(&bytes, 0x74).to_bits(), 9, "an integer word survives the float carrier bit for bit");
         assert_ne!(word(&bytes, FRAME_VALUE - 4), 0xdead_beef, "the control: the neighbouring word is not the frame value");
+    }
+
+    #[test]
+    fn rr_raw_boot_prepass_rays_survive_one_present_in_same_generation() {
+        let frame = BootFrame { generation: 7, sequence: 1, id: 1, token: Token::STOCK };
+        let earlier = BootFrame { sequence: 0, id: 0, ..frame };
+        let next = BootFrame { sequence: 2, id: 2, ..frame };
+        let later = BootFrame { sequence: 3, id: 3, ..frame };
+        let stale = BootFrame { generation: frame.generation + 1, ..next };
+
+        let mut slot = Some((frame, "rays", [64u32, 48]));
+        assert!(take_boot_prepass_entry(&mut slot, later).is_none(), "Cull on a later frame leaves pending alone");
+        assert!(take_boot_prepass_entry(&mut slot, earlier).is_none(), "earlier sequence leaves pending alone");
+        assert!(take_boot_prepass_entry(&mut slot, stale).is_none(), "another generation leaves pending alone");
+        assert!(slot.is_some());
+
+        let taken = take_boot_prepass_entry(&mut slot, frame).expect("same frame consumes pending");
+        assert_eq!(taken, (frame, "rays", [64, 48]));
+        assert!(slot.is_none());
+        assert!(take_boot_prepass_entry(&mut slot, frame).is_none());
+
+        slot = Some((frame, "rays", [64, 48]));
+        let taken = take_boot_prepass_entry(&mut slot, next)
+            .expect("a present between Prepass and Cull does not lose the pending rays");
+        assert_eq!(taken, (frame, "rays", [64, 48]));
+        assert!(slot.is_none());
     }
 }

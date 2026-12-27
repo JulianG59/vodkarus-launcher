@@ -99,6 +99,7 @@ test('a changed target blocks save and reset until a fresh load, without pinning
 
 test('Play ending reloads the F10 mapping before an unrelated edit', async () => {
   const { state } = fixture()
+  state.reportCrash = () => {}
   await state.refreshBindings()
   const calls = []
   state.invoke = (command, args) => {

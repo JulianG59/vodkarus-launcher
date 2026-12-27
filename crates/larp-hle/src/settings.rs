@@ -412,6 +412,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         Target::RayReconstruction
         | Target::ScreenEffect(_)
         | Target::Hdr
+        | Target::AntiLag
         | Target::FramePacing
         | Target::AnisotropicFiltering
         | Target::ShadowSmoothing
@@ -509,6 +510,7 @@ fn ours(def: &Setting, value: Option<f64>) {
             Some(2.0) => Mode::Boost,
             _ => Mode::On,
         }),
+        Target::AntiLag => larp_gpu::antilag::set(value == Some(1.0)),
         Target::FrameWarp => larp_gpu::framewarp::set_mode(larp_gpu::framewarp::Mode::from_u8(
             value.unwrap_or(0.0) as u8,
         )),
@@ -599,6 +601,7 @@ fn ours_status(def: &Setting) -> String {
         }
         Target::RainFix => String::new(),
         Target::Reflex => larp_gpu::reflex::status(),
+        Target::AntiLag => larp_gpu::antilag::status(),
         Target::FrameWarp | Target::FrameWarpReach => larp_gpu::framewarp::status(),
         Target::FrameGeneration => larp_gpu::dlssfg::status(),
         Target::Upscaler | Target::UpscalerScale => larp_gpu::dlss::status(),
@@ -1117,6 +1120,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             )),
             Target::UpscalerScale
             | Target::Reflex
+            | Target::AntiLag
             | Target::FrameWarp
             | Target::FrameWarpReach
             | Target::FramePacing
@@ -1181,6 +1185,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             }
             Target::UpscalerScale
             | Target::Reflex
+            | Target::AntiLag
             | Target::FrameWarp
             | Target::FrameWarpReach
             | Target::FramePacing
@@ -1550,10 +1555,33 @@ fn listed_within(w: u32, h: u32) -> (u32, u32) {
         .unwrap_or((1280, 720))
 }
 
-/// The stock 4K output draws the HUD directly. A hosted ultrawide
+/// The stock 4K output draws the HUD directly, unless a plane of its own is
+/// asked for there (`larp_game::settings::plane_at_4k`). A hosted ultrawide
 /// target can replace even that initial output with a separate plane.
-fn ui_plane_for(output: (u32, u32), approved: Option<(u32, u32)>) -> Option<(u32, u32)> {
-    approved.or_else(|| (output != (3840, 2160)).then_some((3840, 2160)))
+fn ui_plane_for(output: (u32, u32), approved: Option<(u32, u32)>, plane_at_4k: bool) -> Option<(u32, u32)> {
+    approved.or_else(|| (output != (3840, 2160) || plane_at_4k).then_some((3840, 2160)))
+}
+
+/// Writes the UI overlay plane fields (`uiOverlay` +0x638 and `uiResolution`
+/// +0x63C, +0x640) for a settled non-zero output size `run`.
+///
+/// # Safety
+/// `block` must be a writable settings block of [`BLOCK_SIZE`] bytes.
+unsafe fn apply_ui_plane(block: *mut u8, run: (u32, u32), approved: Option<(u32, u32)>, plane_at_4k: bool) {
+    if run.0 == 0 || run.1 == 0 {
+        return;
+    }
+    let Some((w, h)) = ui_plane_for(run, approved, plane_at_4k) else {
+        // SAFETY: inside the block, by the caller. A flag saved at another size would stay on.
+        unsafe { write(block, 0x638, Kind::Bool, 0.0) };
+        return;
+    };
+    // SAFETY: inside the block (the table), by the caller.
+    unsafe {
+        write(block, 0x638, Kind::Bool, 1.0);
+        write(block, 0x63C, Kind::U32, f64::from(w));
+        write(block, 0x640, Kind::U32, f64::from(h));
+    }
 }
 
 /// Retail b99f876b: the UI plane (the video settings' `uiOverlay` +0x638 and
@@ -1566,7 +1594,8 @@ fn ui_plane_for(output: (u32, u32), approved: Option<(u32, u32)>) -> Option<(u32
 /// detour of the settings apply as a fork that forces 3840x2160 here, and
 /// maps its UI from that size; at 4K it is
 /// off, as the stock budget expects (a flag the title saved from a run at
-/// another size would otherwise stay on). The size is the run's, from its
+/// another size would otherwise stay on), unless `LARP_4K_UI_PLANE=1` asks for
+/// it in both places. The size is the run's, from its
 /// first apply: the title makes its back buffers once.
 ///
 /// # Safety
@@ -1597,16 +1626,7 @@ unsafe fn ui_layout(block: *mut u8, first: bool) {
                 println!("ui layout      dedicated map plane requested {w}x{h}");
             }
         }
-        if run.0 == 0 || run.1 == 0 {
-            return;
-        }
-        if let Some((w, h)) = ui_plane_for(run, guard.ui_plane) {
-            write(block, 0x638, Kind::Bool, 1.0);
-            write(block, 0x63C, Kind::U32, f64::from(w));
-            write(block, 0x640, Kind::U32, f64::from(h));
-        } else {
-            write(block, 0x638, Kind::Bool, 0.0);
-        }
+        apply_ui_plane(block, run, guard.ui_plane, larp_game::settings::plane_at_4k());
     }
 }
 
@@ -2285,6 +2305,16 @@ mod tests {
     }
 
     #[test]
+    fn anti_lag_takes_its_two_values_by_text_or_number() {
+        let s = SETTINGS.iter().find(|s| s.key == "anti_lag").expect("the anti-lag option");
+        assert_eq!(parse(s, "off"), Some(Some(0)));
+        assert_eq!(parse(s, "on"), Some(Some(1)));
+        assert_eq!(parse(s, "0"), Some(Some(0)));
+        assert_eq!(parse(s, "1"), Some(Some(1)));
+        assert_eq!(parse(s, "boost"), None);
+    }
+
+    #[test]
     fn sampler_options_have_the_defaults_and_words_of_the_layer() {
         for (target, default, value) in
             [(Target::TextureSharpness, "sharp", 0.0), (Target::AnisotropicFiltering, "on", 1.0)]
@@ -2780,11 +2810,12 @@ mod tests {
     #[test]
     fn ui_plane_follows_the_approved_budget_or_the_stock_layout() {
         let scaled = Some((5160, 2160));
-        assert_eq!(ui_plane_for((3840, 2160), scaled), scaled);
-        assert_eq!(ui_plane_for((3440, 1440), scaled), scaled);
-        assert_eq!(ui_plane_for((3840, 2160), None), None);
-        assert_eq!(ui_plane_for((3440, 1440), None), Some((3840, 2160)));
-        assert_eq!(ui_plane_for((1920, 1080), None), Some((3840, 2160)));
+        assert_eq!(ui_plane_for((3840, 2160), scaled, false), scaled);
+        assert_eq!(ui_plane_for((3440, 1440), scaled, false), scaled);
+        assert_eq!(ui_plane_for((3840, 2160), None, false), None);
+        assert_eq!(ui_plane_for((3840, 2160), None, true), Some((3840, 2160)));
+        assert_eq!(ui_plane_for((3440, 1440), None, false), Some((3840, 2160)));
+        assert_eq!(ui_plane_for((1920, 1080), None, false), Some((3840, 2160)));
     }
 
     #[test]
@@ -2992,6 +3023,34 @@ mod tests {
         assert_eq!(parse(def, "off"), Some(Some(0)));
         assert_eq!(parse(def, "on"), Some(Some(1)));
         assert_eq!(parse(def, "unknown"), None);
+    }
+
+    #[test]
+    fn ui_layout_has_a_plane_of_its_own_at_4k_only_when_asked() {
+        let mut block = vec![0u8; BLOCK_SIZE];
+        let b = block.as_mut_ptr();
+        unsafe {
+            apply_ui_plane(b, (0, 0), None, true);
+            assert_eq!(read(b, 0x638, Kind::Bool), 0.0);
+
+            for size in [(1920, 1080), (2560, 1440), (3840, 2160)] {
+                write(b, 0x638, Kind::Bool, 0.0);
+                write(b, 0x63C, Kind::U32, 0.0);
+                write(b, 0x640, Kind::U32, 0.0);
+                apply_ui_plane(b, size, None, true);
+                assert_eq!(read(b, 0x638, Kind::Bool), 1.0, "{size:?}");
+                assert_eq!(read(b, 0x63C, Kind::U32), 3840.0, "{size:?}");
+                assert_eq!(read(b, 0x640, Kind::U32), 2160.0, "{size:?}");
+            }
+
+            // A flag left on from another size goes off again.
+            apply_ui_plane(b, (3840, 2160), None, false);
+            assert_eq!(read(b, 0x638, Kind::Bool), 0.0);
+            apply_ui_plane(b, (3840, 2160), Some((5160, 2160)), false);
+            assert_eq!(read(b, 0x638, Kind::Bool), 1.0);
+            assert_eq!(read(b, 0x63C, Kind::U32), 5160.0);
+            assert_eq!(read(b, 0x640, Kind::U32), 2160.0);
+        }
     }
 
     #[test]

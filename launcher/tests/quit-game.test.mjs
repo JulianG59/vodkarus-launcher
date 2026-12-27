@@ -49,6 +49,14 @@ test('turning it off, and on again, needs no question', async () => {
   assert.deepEqual(s.calls.filter(call => call.startsWith('set_')), ['set_quit_game false', 'set_quit_game true'])
 })
 
+test('the installed versions are named, but not the one of a player\'s own VISE', () => {
+  assert.doesNotMatch(fixture(none).renderQuitGameRow(), /NativeQuit/)
+  assert.match(fixture({ installed: true, enabled: false, ownVise: false }).renderQuitGameRow(), /VISE 0\.9\.10, NativeQuit 0\.4\.4/)
+  const own = fixture({ installed: true, enabled: true, ownVise: true }).renderQuitGameRow()
+  assert.match(own, /NativeQuit 0\.4\.4/)
+  assert.doesNotMatch(own, /VISE \d/)
+})
+
 test('a failed download turns the switch back and says why', async () => {
   const s = fixture(none)
   s.fails = 'Downloading VISE: offline'

@@ -106,6 +106,7 @@ function saveReason(reason: string): string {
   if (reason === 'Manual backup') return t('Manual backup')
   if (reason === 'Before restore') return t('Before restore')
   if (reason === 'Before import') return t('Before import')
+  if (reason === 'Before the native renderer') return t('Before the native renderer')
   const from = /^Before import from (.+)$/.exec(reason)
   if (from) return t('Before import from {0}', from[1])
   const version = /^Before update to (.+)$/.exec(reason)

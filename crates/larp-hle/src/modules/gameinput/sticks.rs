@@ -221,7 +221,7 @@ mod tests {
 
     #[test]
     fn the_saved_response_reaches_the_readings_the_title_gets() {
-        use super::super::{AutoHid, Hub, KeyState, PAD, Rumbler, Source, Value};
+        use super::super::{Hub, KeyState, PAD, PollState, Rumbler, Source, Value};
 
         struct Pushed;
         const PUSHED: PadState = PadState {
@@ -266,9 +266,9 @@ mod tests {
         }
 
         let hub = Hub::new(Box::new(Pushed));
-        let (mut auto, mut reports) = (AutoHid::default(), Vec::new());
+        let mut poll = PollState::default();
         let mut read = |gameplay: fn() -> bool| {
-            hub.poll_with_gameplay(&mut auto, &mut reports, gameplay);
+            hub.poll(&mut poll, gameplay);
             match &hub.state().slots[PAD].history.back().unwrap().value {
                 Value::Pad(pad) => *pad,
                 Value::Keys(_) => unreachable!(),

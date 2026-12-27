@@ -626,7 +626,7 @@ mod tests {
         use std::sync::Arc;
         use std::sync::atomic::{AtomicU32, Ordering};
 
-        use super::super::{AutoHid, Hub, KeyState, PAD, Rumbler, Source, Value};
+        use super::super::{Hub, KeyState, PAD, PollState, Rumbler, Source, Value};
         use crate::settings;
 
         struct Held(Arc<AtomicU32>);
@@ -668,10 +668,10 @@ mod tests {
         settings::load(path.clone());
         let held = Arc::new(AtomicU32::new(0));
         let hub = Hub::new(Box::new(Held(held.clone())));
-        let (mut auto, mut reports) = (AutoHid::default(), Vec::new());
+        let mut poll = PollState::default();
         let mut read = |buttons: u32, gameplay: fn() -> bool| {
             held.store(buttons, Ordering::Relaxed);
-            hub.poll_with_gameplay(&mut auto, &mut reports, gameplay);
+            hub.poll(&mut poll, gameplay);
             match &hub.state().slots[PAD].history.back().unwrap().value {
                 Value::Pad(pad) => pad.buttons,
                 Value::Keys(_) => unreachable!(),

@@ -80,6 +80,9 @@ mod ds_input {
 #[serde(default, rename_all = "camelCase")]
 pub struct LaunchOptions {
     pub console: String,
+    pub renderer: String,
+    /// Of this computer: off where it causes trouble. What the firmware has off stays off.
+    pub resizable_bar: bool,
     pub resolution: String,
     pub skip_intro: bool,
     pub stream_budget: Option<u64>,
@@ -192,6 +195,8 @@ impl LaunchOptions {
             game_display: defaults.game_display,
             game_display_name: defaults.game_display_name,
             custom_env: defaults.custom_env,
+            renderer: defaults.renderer,
+            resizable_bar: defaults.resizable_bar,
             ..self.clone()
         }
     }
@@ -214,6 +219,8 @@ impl LaunchOptions {
             game_display: local.game_display.clone(),
             game_display_name: local.game_display_name.clone(),
             custom_env: local.custom_env.clone(),
+            renderer: local.renderer.clone(),
+            resizable_bar: local.resizable_bar,
             ..self.clone()
         }
     }
@@ -223,6 +230,8 @@ impl Default for LaunchOptions {
     fn default() -> Self {
         Self {
             console: "series-s".into(),
+            renderer: RENDERERS[0].into(),
+            resizable_bar: true,
             resolution: DEFAULT.into(),
             skip_intro: true,
             stream_budget: None,
@@ -297,6 +306,8 @@ pub(crate) const RR_PRESETS: &[&str] = &["auto", "F", "E", "D", "default"];
 pub(crate) const DLSS_INT8_MODES: &[&str] = &[
     "off", "auto-precision", "auto-performance", "m-int8", "m-perf", "l-int8", "l-perf",
 ];
+/// `native` is `native/vodka-native.exe`, which draws from the game's own data. Windows only.
+pub(crate) const RENDERERS: &[&str] = &["normal", "native"];
 pub(crate) const PREPARE_MODES: &[&str] = &["full", "balanced", "fast"];
 pub(crate) const MIN_MEMORY_BUDGET_MB: u64 = 512;
 pub(crate) const MAX_BUDGET_MB: u64 = u64::MAX >> 20;
@@ -345,8 +356,10 @@ impl SettingsProfile {
     // others, Off is the default of raw reflections, which 0.9.0 lacks.
     pub(crate) fn store_defaults(&mut self) -> bool {
         let before = self.settings.len();
-        self.settings
-            .retain(|key, value| crate::settings::in_profiles(key) && !(key == "raw_reflections" && value == "off"));
+        self.settings.retain(|key, value| {
+            crate::settings::in_profiles(key)
+                && !((key == "raw_reflections" || key == "anti_lag") && value == "off")
+        });
         self.settings.len() != before
     }
 }
@@ -720,6 +733,10 @@ impl Config {
         ensure!(
             CONSOLES.contains(&options.console.as_str()),
             "Choose a console"
+        );
+        ensure!(
+            RENDERERS.contains(&options.renderer.as_str()),
+            "Choose a renderer"
         );
         ensure!(
             resolution_supported(&options.resolution),

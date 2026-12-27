@@ -771,6 +771,33 @@ impl Pending {
         }
     }
 
+    /// Reuse the pending set instead of building another one under the
+    /// lock. A flight can release the oldest ranges or just the newest
+    /// ones when earlier ranges are still held. Skip probing the survivors
+    /// when either end matches in declaration order.
+    fn release(&mut self, free: &[(usize, usize)]) {
+        if free.is_empty() {
+            return;
+        }
+        if free.len() <= 4 {
+            self.retain(|r| !free.contains(r));
+            return;
+        }
+        for r in free {
+            self.set.remove(r);
+            self.closed.remove(r);
+        }
+        if self.set.is_empty() {
+            self.list.clear();
+        } else if self.list.starts_with(free) {
+            self.list.drain(..free.len());
+        } else if self.list.ends_with(free) {
+            self.list.truncate(self.list.len() - free.len());
+        } else if self.list.len() != self.set.len() {
+            self.list.retain(|r| self.set.contains(r));
+        }
+    }
+
     fn retain(&mut self, mut keep: impl FnMut(&(usize, usize)) -> bool) {
         let (set, closed) = (&mut self.set, &mut self.closed);
         self.list.retain(|r| {
@@ -781,6 +808,52 @@ impl Pending {
             }
             kept
         });
+    }
+
+    /// Gaps in the snapshot, in copy offsets. A closed range has no bytes
+    /// yet, including the range being promoted to a shader write.
+    fn snapshot_parts(&self, range: (usize, usize), base: usize, len: usize) -> CopyRuns {
+        let mut from = range.0.max(base);
+        let mut to = range.1.min(base + len);
+        let mut parts = CopyRuns::new();
+        if from >= to {
+            return parts;
+        }
+        for &(a, b) in self.iter() {
+            if b <= from || a >= to || (a, b) == range || self.closed(&(a, b)) {
+                continue;
+            }
+            if a <= from {
+                from = b;
+            } else if b >= to {
+                to = a;
+            } else {
+                parts.push((a, b));
+            }
+            if from >= to {
+                return CopyRuns::new();
+            }
+        }
+        // Sweep the interior exclusions once. Each can emit at most one
+        // preceding gap, so the output never overwrites an unread range.
+        parts.sort_unstable();
+        let mut gaps = 0;
+        for i in 0..parts.len() {
+            let (a, b) = parts[i];
+            if a >= to {
+                break;
+            }
+            if from < a {
+                parts[gaps] = (from - base, a - base);
+                gaps += 1;
+            }
+            from = from.max(b);
+        }
+        parts.truncate(gaps);
+        if from < to {
+            parts.push((from - base, to - base));
+        }
+        parts
     }
 
     /// Whether `range` is declared only as closed ([`Shadow::closing`]).
@@ -982,16 +1055,18 @@ fn pooled(n: usize) -> Vec<u8> {
         .filter(|(_, v)| v.capacity() >= n && v.capacity() <= most)
         .min_by_key(|(_, v)| v.capacity())
         .map(|(i, _)| i);
-    let mut v = match fit {
-        Some(i) => pool.swap_remove(i),
-        None => Vec::with_capacity(n),
+    let Some(i) = fit else {
+        drop(pool);
+        return Vec::with_capacity(n);
     };
+    let mut v = pool.swap_remove(i);
     v.clear();
     v
 }
 
 /// Maximum total capacity (64 MiB) and single-buffer ceiling retained in [`POOL`].
 const SNAPSHOT_POOL_KEPT: usize = 64 << 20;
+const SNAPSHOT_POOL_COUNT: usize = 8;
 
 /// Returns a snapshot buffer to the pool: refuses zero-capacity buffers and
 /// single buffers larger than [`SNAPSHOT_POOL_KEPT`], keeps at most 8 buffers
@@ -1001,15 +1076,21 @@ fn give_back(v: Vec<u8>) {
     if v.capacity() == 0 || v.capacity() > SNAPSHOT_POOL_KEPT {
         return;
     }
-    let dropped = {
+    // The incoming buffer fits by itself, so at most eight can leave.
+    // Keep their owners here until after the guard drops.
+    let mut dropped = smallvec::SmallVec::<[Vec<u8>; SNAPSHOT_POOL_COUNT]>::new();
+    {
         let mut pool = POOL.lock().unwrap_or_else(|e| e.into_inner());
+        if pool.len() == SNAPSHOT_POOL_COUNT {
+            // Only a return can fill the pool, so a full pool is sorted.
+            // Stable sorting would discard the newcomer on a tie.
+            if v.capacity() <= pool[SNAPSHOT_POOL_COUNT - 1].capacity() {
+                return;
+            }
+            dropped.push(pool.pop().unwrap());
+        }
         pool.push(v);
         pool.sort_by_key(|v| std::cmp::Reverse(v.capacity()));
-        let mut dropped = if pool.len() > 8 {
-            pool.drain(8..).collect::<Vec<_>>()
-        } else {
-            Vec::new()
-        };
         let mut total = 0usize;
         let mut i = 0;
         while i < pool.len() {
@@ -1021,9 +1102,7 @@ fn give_back(v: Vec<u8>) {
                 dropped.push(pool.remove(i));
             }
         }
-        dropped
-    };
-    drop(dropped);
+    }
 }
 
 const NOT_WATCHED: u8 = 2;
@@ -1817,7 +1896,8 @@ fn find_pieces(scans: Vec<(usize, usize, usize, usize, usize)>) -> Vec<Vec<(usiz
     let found: Arc<Mutex<Found>> = Arc::default();
     let found_work = found.clone();
     wide_for_each(groups, move |group| {
-        let mut mine: Found = Vec::with_capacity(group.len());
+        let parts = group.len();
+        let mut mine: Found = Vec::new();
         for (data, before, start, from, to, which, place) in group {
             let mut pieces = Vec::new();
             let mut at = from;
@@ -1838,15 +1918,28 @@ fn find_pieces(scans: Vec<(usize, usize, usize, usize, usize)>) -> Vec<Vec<(usiz
                 }
                 at += n;
             }
-            mine.push((which, place, pieces));
+            // Each scan already gets an empty slot in out. Only changed
+            // parts need to cross the lock and be sorted back into order.
+            if !pieces.is_empty() {
+                if mine.is_empty() {
+                    mine.reserve_exact(parts);
+                }
+                mine.push((which, place, pieces));
+            }
         }
-        found_work.lock().unwrap_or_else(|e| e.into_inner()).extend(mine);
+        if !mine.is_empty() {
+            found_work.lock().unwrap_or_else(|e| e.into_inner()).extend(mine);
+        }
     });
     let mut found = std::mem::take(&mut *found.lock().unwrap_or_else(|e| e.into_inner()));
     found.sort_unstable_by_key(|f| (f.0, f.1));
     let mut out = vec![Vec::new(); count];
     for (which, _, pieces) in found {
-        out[which].extend(pieces);
+        if out[which].is_empty() {
+            out[which] = pieces;
+        } else {
+            out[which].extend(pieces);
+        }
     }
     out
 }
@@ -2512,6 +2605,12 @@ fn let_go_idle_with<T>(
     }
 }
 
+/// Retire a replaced or released host copy of title memory: waits for
+/// lists recorded before this release where `LARP_HOLD_FREED` is on.
+fn retire_copy(shadow: Arc<Shadow>) {
+    crate::host::retire_held(shadow, crate::host::retire);
+}
+
 fn retire_idle(gone: Vec<Arc<Shadow>>) {
     let (went, bytes) = (gone.len(), gone.iter().map(|s| s.len).sum::<u64>());
     crate::host::trail(|| {
@@ -2935,6 +3034,11 @@ impl Shadow {
     pub(crate) fn pieces(buffer: ID3D12Resource, start: u64, len: u64) -> Shadow {
         // SAFETY: a live buffer.
         let gpu = unsafe { buffer.GetGPUVirtualAddress() };
+        Shadow::pieces_at(buffer, gpu, start, len)
+    }
+
+    /// [`Shadow::pieces`] of a buffer at `gpu`.
+    pub(crate) fn pieces_at(buffer: ID3D12Resource, gpu: u64, start: u64, len: u64) -> Shadow {
         let mut shadow = Shadow::new(buffer, std::ptr::null_mut(), gpu, start, 0);
         LIVE[0].fetch_sub(1, Ordering::Relaxed);
         shadow.len = len;
@@ -3374,32 +3478,7 @@ impl Shadow {
         // The parts no declared range holds yet: their bytes are taken now,
         // just after the range's refresh (a part declared earlier has not
         // been refreshed since, and keeps the bytes taken then).
-        let mut parts = vec![self.inside(address, len)];
-        for &(a, e) in pending.iter() {
-            // (Most declared ranges lie elsewhere in the copy. A closed
-            // range has no bytes in the snapshot.)
-            if e <= address || a >= address + len || (a, e) == range || pending.closed(&(a, e)) {
-                continue;
-            }
-            let (a, e) = self.inside(a, e - a);
-            let mut rest = Vec::with_capacity(parts.len() + 1);
-            for (from, to) in parts {
-                if e <= from || a >= to {
-                    rest.push((from, to));
-                    continue;
-                }
-                if from < a {
-                    rest.push((from, a));
-                }
-                if e < to {
-                    rest.push((e, to));
-                }
-            }
-            parts = rest;
-            if parts.is_empty() {
-                break;
-            }
-        }
+        let parts = pending.snapshot_parts(range, self.start as usize, self.len as usize);
         pending.push(range);
         self.has_pending.store(true, Ordering::Release);
         let taken: usize = parts.iter().map(|&(from, to)| to.saturating_sub(from)).sum();
@@ -3603,14 +3682,7 @@ impl Shadow {
     pub(crate) fn copy_back_done(&self, ranges: &[(usize, usize)]) {
         let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
         let free = self.flights.lock().unwrap_or_else(|e| e.into_inner()).done(ranges);
-        if !free.is_empty() {
-            if free.len() <= 4 {
-                pending.retain(|r| !free.contains(r));
-            } else {
-                let free: crate::host::FastSet<(usize, usize)> = free.into_iter().collect();
-                pending.retain(|r| !free.contains(r));
-            }
-        }
+        pending.release(&free);
         if !pending.is_empty() {
             return;
         }
@@ -4869,7 +4941,7 @@ fn insert(resource: usize, start: u64, len: u64, class: Registered) {
         crate::descriptor::stage::changed(start, told);
     }
     for shadow in stale {
-        crate::host::retire(shadow);
+        retire_copy(shadow);
     }
     if take.is_some() {
         let (windows, any_removable) = {
@@ -4905,7 +4977,7 @@ fn insert(resource: usize, start: u64, len: u64, class: Registered) {
             for shadow in gone {
                 let (wstart, wlen) = shadow.span();
                 crate::descriptor::stage::changed(wstart, wstart + wlen);
-                crate::host::retire(shadow);
+                retire_copy(shadow);
             }
         }
     }
@@ -4933,7 +5005,7 @@ pub(crate) fn let_go_object(object: &Arc<crate::bufobj::Object>) {
             .collect()
     };
     for shadow in gone {
-        crate::host::retire(shadow);
+        retire_copy(shadow);
     }
 }
 
@@ -5047,7 +5119,7 @@ pub(crate) fn let_go_taken(start: u64) -> bool {
     };
     let any = !gone.is_empty();
     for shadow in gone.into_iter().flatten() {
-        crate::host::retire(shadow);
+        retire_copy(shadow);
     }
     any
 }
@@ -6257,7 +6329,7 @@ pub(crate) fn unregister(resource: usize, start: u64) {
         resource,
         start,
         crate::descriptor::stage::changed,
-        crate::host::retire,
+        retire_copy,
     );
 }
 
@@ -7013,7 +7085,7 @@ fn lookup(address: u64, len: u64, end: u64) -> Result<Option<Arc<Shadow>>, Uploa
                 _ => {}
             }
             if let Some(old) = old {
-                crate::host::retire(old);
+                retire_copy(old);
             }
             if copy.card.is_some() {
                 CARDED.lock().unwrap_or_else(|e| e.into_inner()).push(Arc::downgrade(copy));
@@ -7687,7 +7759,7 @@ pub(crate) fn place_move(copy: &Arc<Shadow>, bytes: u64, frame: u64) -> bool {
         old
     };
     old.place.promoted();
-    crate::host::retire(old);
+    retire_copy(old);
     true
 }
 
@@ -9198,6 +9270,34 @@ mod snapshot_pool_tests {
         assert_eq!(POOL.lock().unwrap_or_else(|e| e.into_inner()).len(), 1);
         drop(reused);
         let _drain = std::mem::take(&mut *POOL.lock().unwrap_or_else(|e| e.into_inner()));
+
+        // A full pool keeps the earlier buffers on equal capacity.
+        let mut first = Vec::with_capacity(512);
+        first.push(1);
+        give_back(first);
+        for i in 1..SNAPSHOT_POOL_COUNT {
+            let mut next = Vec::with_capacity(512);
+            next.push((i + 1) as u8);
+            give_back(next);
+        }
+        give_back(Vec::with_capacity(512));
+        give_back(Vec::with_capacity(128));
+        {
+            let pool = POOL.lock().unwrap_or_else(|e| e.into_inner());
+            assert_eq!(pool.len(), SNAPSHOT_POOL_COUNT);
+            for (i, v) in pool.iter().enumerate() {
+                assert_eq!(v.as_slice(), &[(i + 1) as u8]);
+            }
+        }
+        give_back(Vec::with_capacity(1024));
+        {
+            let pool = POOL.lock().unwrap_or_else(|e| e.into_inner());
+            assert_eq!(pool.len(), SNAPSHOT_POOL_COUNT);
+            assert_eq!(pool[0].capacity(), 1024);
+            assert_eq!(pool[1].as_slice(), &[1]);
+            assert!(pool[1..].iter().all(|v| v.capacity() == 512));
+        }
+        let _drain = std::mem::take(&mut *POOL.lock().unwrap_or_else(|e| e.into_inner()));
     }
 }
 
@@ -9208,6 +9308,29 @@ mod wide_pool_tests {
     use crate::watch::PAGE;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU64, Ordering};
+
+    #[test]
+    fn changed_pieces_keep_their_scan_and_order_across_empty_jobs() {
+        use super::{PIECE, WIDE_JOB, find_pieces};
+
+        let end = 3 * WIDE_JOB + 7;
+        let before = vec![0u8; end];
+        let mut data = before.clone();
+        let old = before.as_ptr() as usize;
+        let scan = |bytes: &[u8]| (bytes.as_ptr() as usize, old, 0, 0, end);
+        let clean = scan(&before);
+        assert_eq!(find_pieces(vec![clean, clean]), [vec![], vec![]]);
+
+        data[1] = 1;
+        data[2 * WIDE_JOB + PIECE] = 1;
+        data[end - 1] = 1;
+        let found = find_pieces(vec![clean, scan(&data), clean]);
+        assert_eq!(found, [
+            vec![],
+            vec![(0, PIECE), (2 * WIDE_JOB + PIECE, PIECE), (3 * WIDE_JOB, 7)],
+            vec![],
+        ]);
+    }
 
     #[test]
     fn wide_hybrid_workers_expand_beyond_the_frame_mask() {
@@ -9792,6 +9915,27 @@ mod range_bookkeeping_tests {
     }
 
     #[test]
+    fn snapshot_gaps_skip_closed_ranges_and_clip_to_the_copy() {
+        let mut pending = Pending::default();
+        let write = (80, 240);
+        // A promoted range is still in the list after leaving the closed set.
+        pending.push(write);
+        for r in [(160, 170), (110, 120), (180, 190), (130, 140), (115, 125), (150, 155), (100, 105), (195, 210)] {
+            pending.push(r);
+        }
+        pending.push((120, 180));
+        pending.closed.insert((120, 180));
+        assert_eq!(
+            &pending.snapshot_parts(write, 100, 100)[..],
+            &[(5, 10), (25, 30), (40, 50), (55, 60), (70, 80), (90, 95)]
+        );
+        pending.closed.remove(&(120, 180));
+        assert_eq!(&pending.snapshot_parts(write, 100, 100)[..], &[(5, 10), (90, 95)]);
+        pending.push((95, 205));
+        assert!(pending.snapshot_parts(write, 100, 100).is_empty());
+    }
+
+    #[test]
     fn pending_matches_a_list_searched_from_the_start() {
         let mut next = steps(0x5EED_1234_ABCD_0001);
         let mut pending = Pending::default();
@@ -9820,6 +9964,46 @@ mod range_bookkeeping_tests {
             // The order declared is the order refreshes walk.
             assert_eq!(&pending[..], &list[..]);
             assert_eq!((pending.set.len(), pending.closed.len()), (list.len(), closed.len()));
+        }
+    }
+
+    #[test]
+    fn releasing_a_batch_keeps_later_holds_and_closed_ranges_in_order() {
+        let ranges: Vec<_> = (0..9).map(|i| (i * 256, i * 256 + 512)).collect();
+        for held in [[6, 7, 8], [0, 1, 2], [1, 4, 7]] {
+            let mut pending = Pending::default();
+            let mut flights = Flights::default();
+            for &r in &ranges {
+                pending.push(r);
+                flights.declare(r, 1);
+            }
+            let later = held.map(|i| ranges[i]);
+            for &r in &later {
+                flights.declare(r, 2);
+            }
+            pending.closed.extend([ranges[3], later[1]]);
+
+            pending.release(&flights.done(&ranges));
+            assert_eq!(&pending[..], &later);
+            assert_eq!(pending.set.len(), later.len());
+            assert!(later.iter().all(|r| pending.contains(r)));
+            assert_eq!(pending.closed.len(), 1);
+            assert!(pending.closed(&later[1]));
+
+            // Repeated and uncounted entries must not free unrelated holds.
+            let mut free = flights.done(&later[..1]);
+            free.extend([ranges[3], later[0], (1, 2), (3, 4)]);
+            pending.release(&free);
+            assert_eq!(&pending[..], &later[1..]);
+            pending.release(&flights.done(&later[1..]));
+            assert!(pending.is_empty() && pending.set.is_empty() && pending.closed.is_empty());
+
+            for &r in &ranges {
+                pending.push(r);
+            }
+            pending.closed.insert(ranges[0]);
+            pending.release(&ranges);
+            assert!(pending.is_empty() && pending.set.is_empty() && pending.closed.is_empty());
         }
     }
 

@@ -649,6 +649,12 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
+.look span small {
+  display: block;
+  margin-top: 2px;
+  font: 600 12px/1.25 var(--font-sans);
+  letter-spacing: 0;
+}
 .look canvas {
   position: absolute;
   inset-inline-end: 2px;

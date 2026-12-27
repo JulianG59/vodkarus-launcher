@@ -70,13 +70,13 @@ async function clickPreset(app, id, html = app.renderGraphicsTop({})) {
 }
 
 test('the labeled graphics buttons and search results save and restore Custom for every quality tier', async () => {
-  for (const id of ['max-fps', 'performance', 'balanced', 'quality']) {
+  for (const id of ['max-fps', 'performance', 'balanced', 'quality', 'max-quality']) {
     const app = fixture()
     app.values.draw_scale = '92%'
     const before = { ...app.values }
     const html = app.renderGraphicsTop({ budget_gb: 12, reasons: [] })
     assert.match(html, />Quality preset<\/div>\s*<div class="looks" role="radiogroup" aria-label="Quality preset">/)
-    assert.deepEqual([...html.matchAll(/data-art="([^"]+)"/g)].map(m => m[1]), ['max-fps', 'performance', 'balanced', 'quality'])
+    assert.deepEqual([...html.matchAll(/data-art="([^"]+)"/g)].map(m => m[1]), ['max-fps', 'performance', 'balanced', 'quality', 'max-quality'])
     assert.equal(html.match(/tabindex="0"/g).length, 1)
     assertCustom(html, true, false)
     await clickPreset(app, id, html)
@@ -142,10 +142,11 @@ test('all four graphics tiers preserve the console profile and personal choices 
     for (const key of ['desired_fps', 'graphics_quality_preset', 'first_person', 'resolution', ...Object.keys(personal)]) {
       assert.ok(!(key in pro), key)
     }
-    assert.equal(app.graphicsPresets().length, 4)
+    assert.equal(app.graphicsPresets().length, 5)
     for (const [id, mode, draw, density] of [
       ['max-fps', 'performance', '50%', '40%'], ['performance', 'balanced', '70%', '50%'],
       ['balanced', 'quality', '80%', '75%'], ['quality', 'quality', '100%', '100%'],
+      ['max-quality', 'native', '125%', '100%'],
     ]) {
       app.values.lod_scale = '0.25'
       app.applyGraphicsPreset(id)
@@ -162,14 +163,13 @@ test('all four graphics tiers preserve the console profile and personal choices 
       assert.equal(batch.texture_detail, id === 'max-fps' ? '1 level down' : 'full')
       assert.equal(batch.upscaler_mode, mode)
       assert.equal(batch.upscaler, nvidia ? 'dlss' : 'fsr')
-      assert.equal(batch.frame_generator, batch.upscaler)
-      assert.equal(batch.frame_generation, '2x')
+      for (const key of ['frame_generator', 'frame_generation']) assert.ok(!(key in batch), 'a preset leaves ' + key + ' alone')
       assert.equal(app.activeConsoleProfile(), 'ps5-pro')
       assert.equal(app.config.launch.resolution, 'default')
       for (const [key, value] of Object.entries(personal)) assert.equal(app.values[key], value)
       assert.equal(app.graphicsPresets().find(app.matchesPreset).id, id)
     }
-    assert.equal(app.writes.length, 5)
+    assert.equal(app.writes.length, 6)
     for (const id of ['series-x', 'series-s']) {
       assert.equal(app.activeConsoleProfile(), 'ps5-pro')
       app.applyConsoleProfile(id)
@@ -179,7 +179,7 @@ test('all four graphics tiers preserve the console profile and personal choices 
         assert.equal(value, key === 'reflex' && nvidia ? 'on' : 'default', key)
       }
       assert.equal(app.activeConsoleProfile(), id)
-      assert.equal(app.graphicsPresets().find(app.matchesPreset).id, 'quality')
+      assert.equal(app.graphicsPresets().find(app.matchesPreset).id, 'max-quality')
       app.undoGraphicsPreset()
       assert.equal(app.activeConsoleProfile(), 'ps5-pro')
     }
@@ -420,10 +420,14 @@ test('smart presets use Streamline and preserve neural rendering when choosing 2
       assert.equal(fg.settings.frame_generator, native || int8 ? 'dlss' : 'fsr', arch + mode)
       assert.equal(fg.settings.frame_generation, '2x')
       assert.equal(fg.launch.useMfgUnlocker, false)
-      app.applyGraphicsPreset('balanced')
+      app.applyPreset(fg)
       assert.equal(app.config.launch.useMfgUnlocker, false)
       assert.equal(app.values.neural_rendering, 'on')
       assert.doesNotMatch(app.neuralRenderingWarning(), /openNR/)
+      app.config.launch.useMfgUnlocker = true
+      app.applyGraphicsPreset('balanced')
+      assert.equal(app.config.launch.useMfgUnlocker, true, 'a preset leaves the unlocker alone')
+      assert.equal(app.values.neural_rendering, 'on')
     }
   }
 })
@@ -668,4 +672,47 @@ test('Custom respects new Linux pins and ignores unrelated keys from storage', (
   assert.equal(next.writes[0].draw_scale, '90%')
   for (const key of ['upscaler', 'frame_generation', 'reflex']) assert.ok(!(key in next.writes[0]))
   assert.equal(next.config.launch.console, 'series-s')
+})
+
+test('only cards of up to 8 GB get the recommendation, on the Performance tier', () => {
+  const app = fixture()
+  const tagged = () => app.renderGraphicsTop({}).match(/id="graphics-([\w-]+)"(?:(?!<\/button>)[\s\S])*Recommended for 8 GB/)?.[1]
+  for (const [gb, tier] of [[4, 'performance'], [6, 'performance'], [7.8, 'performance'], [8, 'performance'], [10, undefined], [12, undefined], [16, undefined]]) {
+    app.hardware.vramBytes = gb * 2 ** 30
+    assert.equal(tagged(), tier, gb + ' GB')
+  }
+  app.hardware.vramBytes = 8 * 2 ** 30
+  app.hardwarePending = true
+  assert.equal(tagged(), undefined, 'the card is not known yet')
+  app.hardwarePending = false
+  app.hardware.vramBytes = null
+  assert.equal(tagged(), undefined)
+})
+
+test('a custom mix saved by an earlier version still gives frame generation back', () => {
+  const app = fixture()
+  app.applyGraphicsPreset('quality')
+  const saved = app.customPreset()
+  Object.assign(saved.settings, { frame_generation: 'off', frame_generator: 'dlss' })
+  saved.launch.useMfgUnlocker = true
+  const next = fixture()
+  Object.assign(next, { config: app.config, values: { ...app.values } })
+  Object.assign(next.values, { frame_generation: '2x', frame_generator: 'fsr' })
+  next.localStorage = { getItem: () => JSON.stringify(saved), setItem() {} }
+  assert.equal(next.customPreset().settings.frame_generation, 'off')
+  assert.equal(next.customPreset().launch.useMfgUnlocker, true)
+  next.config.linux = { pins: { frame_generation: '2x' } }
+  assert.ok(!('frame_generation' in next.customPreset().settings))
+})
+
+test('processors of up to 12 threads get the recommendation too, and a small card names itself first', () => {
+  const app = fixture()
+  const why = () => app.renderGraphicsTop({}).match(/Recommended for (?:8 GB|your CPU)/)?.[0]
+  for (const [threads, text] of [[8, 'Recommended for your CPU'], [12, 'Recommended for your CPU'], [16, undefined], [24, undefined], [0, undefined]]) {
+    app.hardware.logicalCores = threads
+    assert.equal(why(), text, threads + ' threads')
+  }
+  app.hardware.logicalCores = 12
+  app.hardware.vramBytes = 8 * 2 ** 30
+  assert.equal(why(), 'Recommended for 8 GB')
 })

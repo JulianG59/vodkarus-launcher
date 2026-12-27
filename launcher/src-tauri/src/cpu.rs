@@ -79,9 +79,60 @@ pub fn incompatibility(exe: &Path) -> Option<String> {
     check(&unavailable(), || marked_v3(std::fs::File::open(exe)?))
 }
 
+/// The processor's name as its maker writes it, for reports: which cores a PC
+/// has decides much about loading and frame times.
+pub(crate) fn name() -> Option<String> {
+    clean_name(&raw_name()?)
+}
+
+fn clean_name(raw: &str) -> Option<String> {
+    let name = raw.trim_matches('\0').split_whitespace().collect::<Vec<_>>().join(" ");
+    let name: String = name.chars().filter(|c| !c.is_control()).take(80).collect();
+    (!name.is_empty()).then_some(name)
+}
+
+#[cfg(windows)]
+fn raw_name() -> Option<String> {
+    use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
+    use windows::core::w;
+    let mut data = [0u16; 128];
+    let mut size = std::mem::size_of_val(&data) as u32;
+    // SAFETY: static names, and `size` is the writable byte capacity of the buffer.
+    unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            w!(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"),
+            w!("ProcessorNameString"),
+            RRF_RT_REG_SZ,
+            None,
+            Some(data.as_mut_ptr().cast()),
+            Some(&mut size),
+        )
+    }
+    .ok()
+    .ok()?;
+    Some(String::from_utf16_lossy(&data[..(size as usize / 2).min(data.len())]))
+}
+
+#[cfg(not(windows))]
+fn raw_name() -> Option<String> {
+    let text = std::fs::read_to_string("/proc/cpuinfo").ok()?;
+    let line = text.lines().find(|line| line.starts_with("model name"))?;
+    Some(line.split_once(':')?.1.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_processor_name_is_one_plain_line() {
+        assert_eq!(clean_name("12th Gen Intel(R) Core(TM)  i7-12650H   \0\0").as_deref(), Some("12th Gen Intel(R) Core(TM) i7-12650H"));
+        assert_eq!(clean_name("a\nb\u{7}").as_deref(), Some("a b"));
+        assert_eq!(clean_name(" \0"), None);
+        assert_eq!(clean_name(&"x".repeat(200)).unwrap().len(), 80);
+        assert!(name().is_none_or(|name| !name.contains('\n')));
+    }
 
     #[test]
     fn unsupported_cpu_only_blocks_identified_v3_runners() {

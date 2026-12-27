@@ -89,6 +89,10 @@ fn planned_with_writes(
     let create = |write| -> Result<Command> {
         let mut child = build(ctx, config, root, kind, warp.as_deref(), write, display)?;
         append_action_args(&mut child, config, kind, translate);
+        #[cfg(windows)]
+        if native::chosen(config, kind) {
+            return native::command(&child, config, root, kind);
+        }
         Ok(child)
     };
     if crate::platform::WRAPPED {

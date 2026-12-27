@@ -118,9 +118,16 @@ const RTSS_STEPS: &[&str] = &[
     "Close RTSS or set Application detection level to None for vodkarus.exe, then restart the game. MSI Afterburner can stay open without its overlay.",
     "If the game still crashes, try disabling Frame Generation.",
 ];
-/// Background shader compilation faults seen on driver 621.47, with and
-/// without frame generation. Other driver versions can have different offsets.
-const NVIDIA_SITES: [u64; 5] = [0x460b97, 0xfd8ab9, 0xb1722c, 0xb17200, 0x528d58];
+/// Background shader compilation faults seen on the 621 drivers, with and without frame generation:
+/// 621.47 first, then the same places of 621.40, .35 and .24, of 621.14, and of 621.01.
+const NVIDIA_SITES: [u64; 11] = [
+    0x460b97, 0xfd8ab9, 0xb1722c, 0xb17200, 0x528d58, //
+    0xb16efc, 0xfd7e09, 0x4606d3, 0xb0c23c, 0xb0b8ec, 0xfdb245,
+];
+const NVIDIA_CAUSE: &str = "The game crashed inside the NVIDIA driver. This address matches a known fault in the background shader compiler of the 621 drivers.";
+const NVIDIA_STEPS: &[&str] = &["Install NVIDIA driver 617.42. In our reports, this crash is much rarer with it.", "Choose 2x or turn off frame generation. In our reports, this crash is more common with 3x and 4x."];
+/// For a run of the native renderer.
+pub(super) const NATIVE_STEP: &str = "The native renderer is experimental. Choose Normal under Settings → Graphics → Renderer.";
 
 // A wait stopped by host::cardwait exits with DEVICE_REMOVED even when
 // the driver reported no removal. Read only the operation, before DRED
@@ -173,7 +180,7 @@ const RULES: &[Rule] = &[
     Rule("gpu-waited", |e| e.watchdog && e.card_waited, Likely, CARD_WAIT, &[SYSTEM, PROFILE]),
     Rule("watchdog", |e| e.watchdog, Likely, "The game may have timed out waiting for a frame or shader compilation.", &["Try Play again to reuse completed shaders.", "Close memory-intensive apps."]),
     Rule("rtss-dlss-fg", |e| e.rtss_dlss_fg, Likely, RTSS_CAUSE, RTSS_STEPS),
-    Rule("nvidia-driver", |e| e.module == Some("nvwgf2umx.dll") && e.offset.is_some_and(|at| NVIDIA_SITES.contains(&at)), Likely, "The game crashed inside the NVIDIA driver. This address matches a fault in the background shader compiler in driver 621.47.", &["Try another NVIDIA driver version.", "Turning off frame generation may make this crash less likely."]),
+    Rule("nvidia-driver", |e| e.module == Some("nvwgf2umx.dll") && e.offset.is_some_and(|at| NVIDIA_SITES.contains(&at)), Likely, NVIDIA_CAUSE, NVIDIA_STEPS),
     Rule("native-mod", |e| e.native_mod && !matches!(e.script_fault, Some(0x3de5cea | 0x3de5030)), Unknown, MOD_CAUSE, MOD_STEPS),
     Rule("amd-compiler", |e| e.code == ACCESS && e.module == Some("amdxc64.dll"), Likely, "The crash occurred in the AMD shader compiler.", &[UPDATE, PROFILE]),
     Rule("frame-gen", |e| e.code == ACCESS && matches!(e.module, Some("nvwgf2umx.dll" | "sl.interposer.dll" | "mfgunlocker.dll" | "amd_fidelityfx_framegeneration_dx12.dll")), Likely, "The crash occurred in a graphics driver or frame generation component.", &[FRAME_GEN, SYSTEM]),
@@ -250,7 +257,7 @@ pub(super) fn classify(
             && site.is_some_and(|(name, offset)| {
                 name.starts_with("larp-image-")
                     && name.ends_with(".dll")
-                    && matches!(offset, 0x2215c35 | 0x23cf683)
+                    && matches!(offset, 0x2215c35 | 0x23cf683 | 0x29e0880)
             }),
     };
     let &Rule(id, _, confidence, likely_cause, steps) = RULES
@@ -295,6 +302,23 @@ impl Crash {
     /// request for a report that ends the steps.
     pub(super) fn details_follow(&mut self) {
         self.step_before_report(DETAILS);
+    }
+
+    /// For an end the game could not report (a fast-fail), what Windows
+    /// recorded about it: the module's name and the offset.
+    pub(super) fn place_from(&mut self, recorded: impl FnOnce() -> Option<(String, u64)>) {
+        if self.id != "unknown" || self.exit_code != Some(0xc000_0409) || self.faulting_module.is_some() {
+            return;
+        }
+        if let Some((module, offset)) = recorded() {
+            // The driver ends the process itself there and leaves no other word.
+            if module.eq_ignore_ascii_case("nvwgf2umx.dll") && NVIDIA_SITES.contains(&offset) {
+                (self.id, self.confidence, self.likely_cause) = ("nvidia-driver", Likely, NVIDIA_CAUSE);
+                self.next_steps = NVIDIA_STEPS.iter().copied().chain([REPORT]).collect();
+            }
+            self.faulting_module = Some(module);
+            self.faulting_offset = Some(offset);
+        }
     }
 
     /// Adds a step before the request for a report that ends the steps.
@@ -697,10 +721,23 @@ mod tests {
             let crash = card(ACCESS, &[&line], Some(0x10de));
             assert_eq!(crash.id, "nvidia-driver", "{site}");
             assert!(crash.likely_cause.contains("background shader compiler"));
-            assert_eq!(crash.next_steps[0], "Try another NVIDIA driver version.");
-            assert!(crash.next_steps[1].contains("may make this crash less likely"));
+            assert_eq!(crash.next_steps[0], NVIDIA_STEPS[0]);
+            assert!(crash.next_steps[1].contains("more common with 3x and 4x"));
             let message = crash.message();
             assert!(message.lines().eq([crash.likely_cause].into_iter().chain(crash.next_steps[..2].iter().copied())), "{message}");
+        }
+        // The driver ended the process itself, and only Windows wrote down where.
+        for (module, offset, id) in [
+            ("nvwgf2umx.dll", 0xfd8ab9, "nvidia-driver"),
+            ("NVWGF2UMX.dll", 0xfd7e09, "nvidia-driver"),
+            ("nvwgf2umx.dll", 0xfd8abc, "unknown"),
+            ("ucrtbase.dll", 0xfd8ab9, "unknown"),
+        ] {
+            let mut crash = card(0xc000_0409, &[], None);
+            crash.place_from(|| Some((module.into(), offset)));
+            assert_eq!((crash.id, crash.faulting_offset), (id, Some(offset)), "{module}");
+            assert_eq!(crash.next_steps[0] == NVIDIA_STEPS[0], id == "nvidia-driver");
+            assert_eq!(crash.next_steps.last(), Some(&REPORT));
         }
         for site in ["nvwgf2umx.dll+0x460be7", "nvwgf2umx.dll+0xb1724e"] {
             assert_eq!(card(ACCESS, &[&format!("larp: unhandled exception 0xc0000005 at {site}")], None).id, "frame-gen");

@@ -742,7 +742,8 @@ fn drain_held(all: bool) {
     let mut at_value;
     loop {
         at_value = false;
-        let queues = smallvec::SmallVec::<[usize; 4]>::from_slice(&lock(&WAITING));
+        // The title has five queues. Keep their snapshot inline under WAITING.
+        let queues = smallvec::SmallVec::<[usize; 5]>::from_slice(&lock(&WAITING));
         let mut moved = false;
         for q in queues {
             // SAFETY: a live queue: one is freed and taken off the list
@@ -1395,10 +1396,38 @@ pub(crate) fn presented() -> u64 {
     FRAMES.load(Ordering::Relaxed)
 }
 
+#[cfg(not(test))]
+pub(crate) use crate::host::coarse_ms as recording_ms;
+
+// Use a synthetic monotonic clock in isolated tests, independent of how
+// long the test runner takes between presents.
+#[cfg(test)]
+static RECORDING_MS: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(test)]
+pub(crate) fn recording_ms() -> u64 {
+    RECORDING_MS.load(Ordering::Relaxed)
+}
+
 /// `frames` more were presented. Only in a test that has a process of its own.
 #[cfg(test)]
 pub(crate) fn present_for_test(frames: u64) {
-    FRAMES.fetch_add(frames, Ordering::Relaxed);
+    present_fast_for_test(frames, frames * 100);
+}
+
+/// Advance both clocks independently. `ms` is the total elapsed time.
+#[cfg(test)]
+pub(crate) fn present_fast_for_test(frames: u64, ms: u64) {
+    RECORDING_MS.fetch_add(ms, Ordering::Relaxed);
+    count_presents(frames);
+}
+
+fn count_presents(frames: u64) -> u64 {
+    #[cfg(not(test))]
+    crate::host::tick();
+    let frame = FRAMES.fetch_add(frames, Ordering::Relaxed) + frames;
+    crate::list::retire_idle(frame);
+    frame
 }
 
 /// Shows the planes' first resources in our window, the later planes laid
@@ -1449,7 +1478,7 @@ extern "system" fn present(
     // met at a present" (each wait passed so, the first 16) and "a queue
     // still held a submission at a present" (once).
     release_held(true, Releaser::Present);
-    let frame = FRAMES.fetch_add(1, Ordering::Relaxed) + 1;
+    let frame = count_presents(1);
     let total_draws = crate::draw::drawn();
     if frame.is_power_of_two() {
         let (draws, dispatches) = crate::list::take_counts();

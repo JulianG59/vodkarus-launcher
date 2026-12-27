@@ -1,8 +1,25 @@
 # Changelog
 
-## Unreleased
+## 1.6.0 - Based on Vodka Continued 1.1.3, and Victory Bogdy as a third build
 
-Keep your shader cache: the Vodkarus shaders are unchanged.
+Now based on **Vodka Continued 1.1.3** (before: 1.1.0 Beta 1).
+
+Keep your shader cache: the Vodkarus shaders are unchanged. The first start after the update takes longer once, because a small part of the prepared data is made again.
+
+- **Fixed a crash about 12 seconds after the start** (`+0x31f50`).
+- **Fewer endless waits**, and explosions should no longer stop the graphics card.
+- **NVIDIA:** the launcher warns about the 621 drivers together with DLSS frame generation and names a driver that crashes much less often. MFG-Unlocker 1.8.1 replaces 1.7.3 by itself.
+- **AMD:** Anti-Lag 2 can be turned on in the F10 menu.
+- **Max Quality** is a new graphics preset for high-end cards. The presets no longer turn on frame generation, they leave it as you set it.
+- **Resizable BAR** is a setting under **Settings → Advanced → Performance**.
+- The launcher remembers that your shaders are prepared, also after a restart.
+- Clearer messages after a crash, when memory runs out and when a benchmark is disturbed.
+- **Mods → VISE → Packages** lists VISE mods that come as one folder.
+- **Native renderer, experimental and off by default:** **Settings → Graphics → Experimental → Renderer**. It needs Windows 11 24H2 and does not run on Radeon cards yet. Mods and the Icarus trainer do not work with it. Your saves are backed up before it starts.
+- Vodkarus does not send crash reports. **Copy report** still copies one for you.
+- Many smaller fixes and savings, all listed under **Vodka Continued** below. The part about 7% more FPS from recorded play does not apply to Vodkarus.
+
+Also new in Vodkarus:
 
 - Added **Victory Bogdy** (by ByBogdy) as a third build above Play, for NVIDIA cards. An existing installation is used in place, with the shaders already prepared for it. Without one, the launcher downloads the official release.
 - Saves, mods and the Icarus trainer are shared with it, as with Coroq.
@@ -88,8 +105,76 @@ Keep your shader cache: the shaders are unchanged.
 
 # Vodka Continued
 
-## 1.1.0 - FSR frame generation fixes, 60 FPS and first person in vehicles
+## 1.1.3 - A startup crash fixed, and repairs for the native renderer
 
+- **Native renderer, Radeon cards:** the launcher keeps it closed on all Radeon cards for now. On RX 7000 and 9000 the graphics card often stopped responding within a minute. To help us test it, set `LARP_NATIVE_RADEON=1` under custom environment variables.
+- **Native renderer, first start:** the launcher stays open and shows how far the shaders are. It said that the game was running and minimized itself, although the preparation takes several minutes.
+- **Native renderer, F10:** the game no longer crashes on the page for keys and mouse when mouse and keyboard control is off. Reported by **YourDevil54** ([#537](https://git.gtahub.st/ClemEsBot1/vodka-continued/issues/537)).
+- **Native renderer, crash reports** name the work at which the graphics card stopped, from the second start after such a crash. This was switched off by mistake.
+- **Native renderer, wide screens:** the picture is no longer stretched on 16:10, 21:9 and 32:9 screens. It keeps its shape, with black bars. By **Sinkleberg** ([#430](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/430)).
+- **A crash about 12 seconds after the start** (`+0x31f50`): the game could ask for memory before it had set it up. It now waits for it. 28 of 1013 PCs in our sample of 1.1.2 reports had this crash. Ported from **Darner** by **trustno1-coder** and brought here by **Sanjxz** ([#274](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/274)), with a guard for a missing list in mission scripts.
+- **NVIDIA crash with DLSS frame generation:** the advice now says that 2x is safer. Of the PCs with a 621 driver that sent a report, 33% had this crash with 2x, 52% with 3x and 59% with 4x.
+- **Memory warning:** it said that system memory is low although many GB were free. What runs out is Windows' limit for RAM and pagefile together. It now says so and points to the fix. Reported by **travalorfr** on Fluxer.
+- **Crash messages:** more freezes are recognized as freezes (`+0x29e0880`).
+
+## 1.1.2 - An experimental native renderer, and help for the NVIDIA crash
+
+- **Native renderer, experimental and off by default:** **Settings → Graphics → Experimental → Renderer**. It draws straight from the game's own data. In our test flights it was as fast as the normal renderer, with steadier frames on the open road and up to 0.4 GB more video memory. It needs Windows 11 24H2. HDR, Ray Reconstruction, Neural Rendering, FSR, XeSS and mods do not work with it yet, and it crashes on some cards. Your saves are backed up before it starts. The launcher keeps it closed on Radeon RX 6000 cards, where it does not run. From **Hustler** by **CoinTosser** and contributors, brought here by **Ibn_razzi** ([#340](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/340)).
+- **NVIDIA with DLSS frame generation:** the launcher warns you about the 621 drivers and names a better one. Of 954 PCs with such a driver that sent a crash report, 340 had crashed inside the driver. With 617 it was 5 of 75. The switch from Beta 3 did not help, so it is off again (`LARP_D3D12_BG_MODE`).
+- **Clearer crash messages:** the launcher recognizes this driver crash in more cases, also when Windows is the only one who saw it. It also says what a graphics card lacks for the native renderer, by **ciborg900** ([#408](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/408)).
+- **Resizable BAR** is a setting under **Settings → Advanced → Performance**. It follows your BIOS.
+- **Everything from the betas below:** the fix for AMD memory use, more FPS when the processor is the limit, mod packages for VISE, Anti-Lag 2, the Max Quality preset, MFG-Unlocker 1.8.1 and reports that show how the game ran.
+
+## 1.1.2 Beta 3 - A memory fix for AMD and fewer crashes with DLSS frame generation
+
+- **AMD cards no longer fill their video memory within a minute.** The crash protection from Beta 1 kept freed memory for good, up to 20 GB. **Sinkleberg** found and fixed the cause ([#358](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/358)). The protection is off until AMD players confirm it, `LARP_HOLD_FREED=1` turns it on. Reported by **RandonBLu** ([#298](https://git.gtahub.st/ClemEsBot1/vodka-continued/issues/298)), **branson** ([#370](https://git.gtahub.st/ClemEsBot1/vodka-continued/issues/370)) and **some1sm**.
+- **NVIDIA cards with DLSS frame generation** should crash less often. The switch from Beta 2 (`LARP_D3D12_BG_MODE=commit`) is on by default now. With it, **DistaNn** played 46 minutes, after three crashes within minutes without it ([#132](https://git.gtahub.st/ClemEsBot1/vodka-continued/issues/132)). `LARP_D3D12_BG_MODE=default` turns it off.
+- **Graphics presets no longer turn on frame generation.** They leave it as you set it. It adds delay, and with DLSS it is part of our most reported crash.
+- **F9 counts only generated frames that were really shown**, also right after Alt-Tab.
+- **Reports show how the game ran**: average and lowest FPS of the session, how they changed over time, and the video memory. To report low FPS, use **Settings → Launcher → Send a report**. Suggested by **Masonexe** on Fluxer.
+
+## 1.1.2 Beta 2 - More FPS when the processor is the limit
+
+- **About 7% more FPS on 6 cores, with the same picture.** The game program is built with training data from recorded play, as the original's releases were. Three flights each, limited to 6 cores (1080p, DLSS Performance, Series S): 69.6 instead of 64.8 FPS. On 12 cores we measured 2 to 3%.
+- **Better advice when the processor is the limit.** The game said that lower graphics won't help. It now names what does: draw distance and traffic. On 6 cores (1080p, DLSS Performance, Series S), 70% draw distance with half the people and traffic made 74 instead of about 60 FPS.
+- The launcher marks the **Performance** preset as **Recommended for your CPU** on processors with up to 12 threads.
+- **Crash reports** name the place when a driver or a library stops the game without a word (`0xC0000409`). The launcher reads the file name and position from Windows' own log.
+- Programs or players that limit Vodka to some processor cores no longer make it start threads for all of them.
+
+## 1.1.2 Beta 1 - Mod packages, help for AMD and a Max Quality preset
+
+- **Mods → VISE → Packages** lists mods that come as one folder with a `vise.mod.json`, with their name, version and program files. Each has a switch and belongs to the mod profile. The launcher only knew single plugin and script files. Suggested by **TheNewGuy89** on Fluxer.
+- **AMD cards** keep freed graphics memory until the work that still uses it has run. This should make crashes with `0x887A0006` rarer. Reported by **maurimusic4** ([#137](https://git.gtahub.st/ClemEsBot1/vodka-continued/issues/137)) and **some1sm** ([#153](https://git.gtahub.st/ClemEsBot1/vodka-continued/issues/153)), ported by **Sanjxz** ([#71](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/71)). `LARP_HOLD_FREED=0` turns it off.
+- **AMD Anti-Lag 2** can be turned on in the F10 menu. It is off by default and pauses while frame generation runs. By **Selene0623** ([#182](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/182)), suggested in [#104](https://git.gtahub.st/ClemEsBot1/vodka-continued/issues/104).
+- **MFG-Unlocker 1.8.1** replaces 1.7.3 ([#12](https://git.gtahub.st/ClemEsBot1/vodka-continued/issues/12)). The launcher swaps the old file by itself. A file you put there yourself stays.
+- **Max Quality** is a new graphics preset for high-end cards: full resolution with DLAA, or its FSR counterpart, and more detail in the distance. Suggested in [#13](https://git.gtahub.st/ClemEsBot1/vodka-continued/issues/13).
+- `LARP_STEREO_AUDIO=1` sends the sound through Windows' normal output, so that equalizers such as Realtek, Nahimic or Equalizer APO should work. Surround sound becomes stereo, so it is off by default. By **S3RAPH-1M** for the original VODKA, suggested by **OrionFalls** ([#59](https://git.gtahub.st/ClemEsBot1/vodka-continued/issues/59)).
+- **37 small savings** in processor time and memory. In our test flights the FPS stayed the same. By **Ibn_razzi** ([#140](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/140) to [#184](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/184)).
+
+## 1.1.1 - Fewer crashes with NVIDIA frame generation
+
+- **NVIDIA cards with DLSS frame generation** may crash less often. The driver could stop when two threads used the same new shader for the first time at the same moment. Now they take turns. We could not reproduce the crash ourselves, so please tell us if it helps. Reported with careful tests by **DistaNn** ([#132](https://git.gtahub.st/ClemEsBot1/vodka-continued/issues/132)). `LARP_PSO_FIRST_BIND_LOCK=pso` brings back the earlier way.
+- **Crash reports** now keep the part that matters: where the game crashed, and what every thread was doing when it froze.
+
+## 1.1.0 - Help for full graphics cards, fixes from the community and crash reports
+
+- **Explosions should no longer stop the graphics card.** One particle effect could be given far more work than a card can do in one go, for example at the boats in chapter 5. Found and explained by **firewaterburn12345** ([#17](https://git.gtahub.st/ClemEsBot1/vodka-continued/issues/17)), fixed by **samblian** ([#25](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/25)).
+- **Raw reflections at native 4K** should no longer ghost. Reported by **zy77329** ([#15](https://git.gtahub.st/ClemEsBot1/vodka-continued/issues/15)), fixed by **samblian** ([#27](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/27)).
+- **Raw reflections** keep very bright spots instead of turning them black, by **Bionov** and **FIocker** ([#31](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/31)), and flicker less when a frame is missing, by **recompdev** and **sanjxz54** ([#46](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/46), [#76](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/76)).
+- **DLSS** samples more positions per pixel, above all with Ray Reconstruction, for a calmer picture. By **Logan**, **finn** and **sanjxz54** ([#48](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/48)).
+- The launcher remembers that the shaders are prepared. It said **Not checked** after every restart. Reported by **bruno32600** ([#118](https://git.gtahub.st/ClemEsBot1/vodka-continued/issues/118)).
+- `LARP_4K_UI_PLANE=1` lets **Reflex 2 Frame Warp** work at 3840x2160. Suggested by **aboba228** ([#43](https://git.gtahub.st/ClemEsBot1/vodka-continued/issues/43)), by **lixonik** ([#53](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/53)).
+- **Quit Game** shows the installed versions of its add-ons. Suggested by **Iahim** ([#106](https://git.gtahub.st/ClemEsBot1/vodka-continued/issues/106)).
+- **The benchmark says which programs keep the PC too busy.** It refuses to start or marks a run as disturbed when other programs use more than 15% of the processor or 20% of the graphics card, but did not name them. It also says so when a run failed because the game window was closed.
+- **Texture loading on processors with a few slow cores** (such as 6 fast and 4 slow) is no longer tied to the slow cores, where it could come too late. `LARP_DSTORAGE_ECORES=1` brings the old way back. By **grosterr** ([#30](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/30)).
+- **Nearly 50 small savings for the processor** in copying, binding, streaming and memory bookkeeping, by **Ibn_razzi** ([#62](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/62), [#64](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/64), [#75](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/75), [#79](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/79), [#81](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/81), [#84](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/84), [#86](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/86), [#87](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/87), [#88](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/88), [#89](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/89), [#90](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/90), [#91](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/91), [#92](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/92), [#93](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/93), [#94](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/94), [#95](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/95), [#96](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/96), [#99](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/99), [#100](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/100), [#101](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/101), [#102](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/102), [#107](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/107), [#108](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/108), [#109](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/109), [#110](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/110), [#111](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/111), [#112](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/112), [#113](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/113), [#114](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/114), [#115](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/115), [#116](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/116), [#117](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/117), [#119](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/119), [#120](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/120), [#121](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/121), [#123](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/123), [#124](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/124), [#125](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/125), [#127](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/127), [#128](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/128), [#129](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/129), [#130](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/130), [#131](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/131), [#134](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/134), [#135](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/135), [#136](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/136), [#139](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/139)), **lixonik** ([#50](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/50), [#51](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/51)) and **ERROR890** ([#45](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/45)). In two test flights the frame rate stayed the same as in 1.1.0 Beta 2.
+- **Trigger vibration** reaches Xbox controllers and others that support it, by **Ibn-batutta** ([#24](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/24)).
+- **Reflections** no longer flash in another colour on objects drawn in groups ([#69](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/69)), and ray tracing sees objects that were built in the same step ([#74](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/74)). By **Sanjxz**.
+- **Hair** keeps the right strand width at low frame rates, by **recompdev** ([#49](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/49)).
+- **Frame generation** keeps its history unless the camera really cuts, and FSR no longer loses a reset, by **ERROR890** ([#54](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/54)). It also finishes open work before it pauses, by **xicvz** ([#32](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/32)).
+- Fewer endless waits when the game's lighting work is split, by **lixonik** ([#52](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/52)), complete mesh dispatches, by **Sanjxz** ([#44](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/44)), and a safer read-back, by **vanya890** ([#42](https://git.gtahub.st/ClemEsBot1/vodka-continued/pulls/42)).
+- **Send crash reports**, if you want to. The launcher asks once and sends nothing without a yes. You can read a report first and change your answer under **Settings → Launcher**. Names, paths and network addresses are removed.
+- Closing the game with Alt+F4 is never shown as a crash any more, even when something goes wrong while the game closes.
 - **Cars no longer smear or flicker at the rear bumper and shadow with FSR frame generation.** At speed, the generated frames moved the car's lower edge and its shadow along with the road. Reported by **u/iIVANFULL** on Reddit for an RX 6700 XT. The smeared band along the edges of the screen while the camera moves is gone as well. The fix is by [c0ldpiston](https://github.com/skuza-oss/vodka/pull/1604). It works with FSR 3.1 frame generation, which every card before the RX 9000 series uses. FSR 4, DLSS and XeSS frame generation are unchanged. `LARP_FG_CAR_FIX=0` and `LARP_FG_EDGE_FIX=0` turn the two parts off.
 - Search the settings for **new** or **updated** to list what recent updates added or changed, also after the tags were cleared. The switch is now called **Clear New and Updated tags on exit**, because it always covered both. Suggested by **Iahim** ([#4](https://git.gtahub.st/ClemEsBot1/vodka-continued/issues/4)).
 - The launcher warns about **Frame generation** at 3× or 4× together with **VSync**. Generated frames count toward the display's refresh rate, so 3× at 60 Hz leaves only 20 real frames per second. Found through a report by **Iahim** ([#5](https://git.gtahub.st/ClemEsBot1/vodka-continued/issues/5)).
@@ -104,6 +189,10 @@ Keep your shader cache: the shaders are unchanged.
 - **Copy diagnostics** keeps the start of very long lines. It left out the line that says why the graphics card stopped, just when the crash details were on.
 - **The benchmark shows the peak VRAM of every run**, in the history, the details and the picture report. Runs from 1.0.2 and earlier show it too, if they recorded it.
 - The benchmark explains what to do when Windows reports no load figures ("Windows load counters stopped responding"), with the commands that rebuild the Windows performance counters.
+- **The launcher recommends the Performance preset for cards of up to 8 GB.** In a flight through the city it gave 18% more FPS (73.2 instead of 61.8), a better 1% low and 0.4 GB less VRAM than DLSS Quality with full draw distance, crowds and traffic. Measured on Series S at 1440p with an RTX 4070 SUPER limited to 8 GB.
+- **Nearly full graphics cards keep the game's most used data.** Windows could move about 174 MB that every frame needs to the PC's memory when the card had to make room, which made every frame slower from then on. With that data in the PC's memory, the same flight ran at 47 instead of 61 FPS (Series S, 1440p, DLSS Quality, RTX 4070 SUPER). While the card has room, nothing changes. The fix is from **Baphomet**'s work on [Darner](https://git.gtahub.st/TrustNo1/Darner/pulls/1180) (GPL-3.0-or-later).
+- **Both programs say what they are** in Explorer under **Properties → Details**. The game's program said nothing and the launcher still named the original project, which can look suspicious to virus scanners.
+- The library that reads JSON is updated to `serde_json` 1.0.157. Deliberately broken data could have crashed the older version (RUSTSEC-2026-0650).
 - Building from source fetches 13 files of AMD's FidelityFX SDK 2.4.0 once, with `scripts/fetch-ffx.ps1` or `linux/fetch-ffx.sh`. See [patches](patches/README.md).
 
 ## 1.0.2 - Linux package, Quit Game and smoother shadows

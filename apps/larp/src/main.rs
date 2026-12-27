@@ -299,9 +299,15 @@ enum Console {
     SeriesS,
 }
 
+#[cfg(windows)]
+#[path = "../../../native/bridge.rs"]
+mod native_bridge;
+
 fn main() -> Result<()> {
     #[cfg(windows)]
     tune_allocator();
+    #[cfg(windows)]
+    native_bridge::dispatch(None);
     let cli = Cli::try_parse();
     // The title's 32-bit graphics heap needs 185 MB in one piece below 4 GB.
     // Keep its place before the log's thread, the mods, the title's images
@@ -394,7 +400,7 @@ fn main() -> Result<()> {
                     validated_cache: None,
                     validate,
                     jobs: jobs.unwrap_or_else(|| {
-                        std::thread::available_parallelism().map_or(4, usize::from)
+                        larp_core::processors().map_or(4, usize::from)
                     }),
                     check_placement,
                     promoted_only,

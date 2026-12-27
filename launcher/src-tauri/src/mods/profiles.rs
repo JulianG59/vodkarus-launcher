@@ -159,6 +159,9 @@ fn plan(config: &Config, target: Option<&Selection>) -> Result<(Selection, Moves
     if let Some(vise) = list.vise {
         folder(&vise.plugins_dir, &vise.plugins, false)?;
         folder(&vise.scripts_dir, &vise.scripts, false)?;
+        if let Some(packages) = &vise.packages {
+            folder(&packages.dir, &packages.items, false)?;
+        }
     }
     Ok((current, moves))
 }

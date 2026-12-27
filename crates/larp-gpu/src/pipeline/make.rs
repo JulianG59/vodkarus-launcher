@@ -2381,11 +2381,13 @@ pub fn wait_until_all_made() {
     feeder();
     set_worker_phase(&AT_PHASES, true);
     sync_driver_compiler_priority(true);
+    crate::driver_threads::sync(true);
     while phases_pending(&LISTING, &WAITING) {
         std::thread::sleep(Duration::from_millis(50));
     }
     set_worker_phase(&AT_PHASES, false);
     sync_driver_compiler_priority(false);
+    crate::driver_threads::sync(bulk_building());
     if let Some(h) = crate::host::host() {
         crate::host::apply_background_mode(h);
     }
@@ -2740,6 +2742,7 @@ fn progress(baseline: ProgressCounts) {
                 if hold && !phases_pending(&LISTING, &WAITING) && since.elapsed() >= HOLD_EMPTY {
                     end_startup();
                     sync_driver_compiler_priority(false);
+                    crate::driver_threads::sync(false);
                     super::blobs::startup_drained();
                     tracing::info!(
                         made,
@@ -3313,7 +3316,7 @@ fn start(p: &Arc<Pending>, priority: u8) {
 fn in_world_worker_cap() -> usize {
     static CAP: OnceLock<usize> = OnceLock::new();
     *CAP.get_or_init(|| {
-        let logical = std::thread::available_parallelism().map_or(4, |n| n.get());
+        let logical = larp_core::processors().map_or(4, |n| n.get());
         let default = (logical / 6).clamp(1, 3);
         std::env::var("LARP_IN_WORLD_PIPELINE_WORKERS")
             .ok()
@@ -3326,7 +3329,7 @@ fn in_world_worker_cap() -> usize {
 fn in_world_requested_cap() -> usize {
     static CAP: OnceLock<usize> = OnceLock::new();
     *CAP.get_or_init(|| {
-        let logical = std::thread::available_parallelism().map_or(4, |n| n.get());
+        let logical = larp_core::processors().map_or(4, |n| n.get());
         (logical / 3).clamp(2, 3).max(in_world_worker_cap())
     })
 }
@@ -3621,7 +3624,7 @@ fn admission_enabled(raw: Option<&str>) -> bool {
 /// Also returns the most workers a warm start may run ([`warm_ceiling`]) and
 /// what [`Queue::finish_spawning`] starts the [`Admission`] with.
 fn worker_count() -> (WorkerPlan, Option<usize>, Option<Fit>) {
-    let logical = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let logical = larp_core::processors().map_or(4, |n| n.get());
     let ram_gib = total_ram_gib();
     let env_val = std::env::var("LARP_PIPELINE_WORKERS")
         .or_else(|_| std::env::var("LARP_PRELOAD_THREADS"))
@@ -4247,7 +4250,7 @@ fn workers() -> bool {
         QUEUE.lock().unwrap_or_else(|e| e.into_inner()).finish_spawning(fit, started);
         let (in_world_cap, requested_cap) =
             plan.in_world_limits(started, in_world_worker_cap(), in_world_requested_cap());
-        let logical = std::thread::available_parallelism().map_or(4, |n| n.get());
+        let logical = larp_core::processors().map_or(4, |n| n.get());
         tracing::info!(in_world_cap, requested_cap, logical, "host pipeline workers: in-world concurrency cap");
         let pool = Pool { plan, ceiling, started, prebind };
         let warm = WARM_START.lock().unwrap_or_else(|e| e.into_inner()).pool_started(pool);
@@ -4283,6 +4286,8 @@ fn spawn_worker(
                 let bulk = bulk_building();
                 sync_worker_priority(bulk, &mut current_bulk);
                 if !bulk {
+                    crate::driver_threads::sync(false);
+                    crate::host::background_action();
                     sync_driver_compiler_priority(false);
                 }
                 let asked = Instant::now();

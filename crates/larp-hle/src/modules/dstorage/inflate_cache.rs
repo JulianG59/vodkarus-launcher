@@ -3,6 +3,7 @@
 //! already in the OS cache. Probe this before the persistent store.
 use super::{HRESULT, MEMORY_SOURCE, Request, Scratch, SourceBytes, ZLIB};
 use std::cell::RefCell;
+use std::collections::hash_map::Entry as MapEntry;
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
@@ -35,6 +36,9 @@ struct Key {
 #[derive(Default)]
 struct Shard {
     used: usize,
+    // Which bit marks a cold entry. Flip only when every entry is hot.
+    cold: bool,
+    referenced: usize,
     order: VecDeque<Key>,
     data: HashMap<Key, (Arc<Vec<u8>>, bool)>,
 }
@@ -42,7 +46,10 @@ struct Shard {
 impl Shard {
     fn get(&mut self, key: &Key) -> Option<Arc<Vec<u8>>> {
         let (value, used) = self.data.get_mut(key)?;
-        *used = true;
+        if *used == self.cold {
+            *used = !self.cold;
+            self.referenced += 1;
+        }
         Some(value.clone())
     }
 
@@ -54,16 +61,23 @@ impl Shard {
             return;
         }
         while self.used + cost > budget || self.order.len() >= MAX_ENTRIES {
+            // A full second-chance pass clears every reference and
+            // leaves the queue in the same order. Do that in one step.
+            if self.referenced == self.order.len() {
+                self.cold = !self.cold;
+                self.referenced = 0;
+            }
             let Some(old) = self.order.pop_front() else {
                 return;
             };
-            if let Some((_, referenced)) = self.data.get_mut(&old)
-                && std::mem::take(referenced)
-            {
-                self.order.push_back(old);
-                continue;
-            }
-            if let Some((old, _)) = self.data.remove(&old) {
+            if let MapEntry::Occupied(mut entry) = self.data.entry(old) {
+                if entry.get().1 != self.cold {
+                    entry.get_mut().1 = self.cold;
+                    self.referenced -= 1;
+                    self.order.push_back(old);
+                    continue;
+                }
+                let (old, _) = entry.remove();
                 self.used -= old.capacity();
                 // If reserving the retirement list failed, fall back to the
                 // original eviction without growing the list under the lock.
@@ -74,7 +88,7 @@ impl Shard {
         }
         self.order.push_back(key);
         self.used += cost;
-        self.data.insert(key, (value, false));
+        self.data.insert(key, (value, self.cold));
     }
 }
 
@@ -88,7 +102,7 @@ const SPARE_COUNT: usize = 64;
 /// evicts about what it takes in, so the outputs then come from memory that is
 /// already resident instead of faulting in a fresh allocation page by page.
 struct Spares {
-    idle: Vec<Vec<u8>>,
+    idle: VecDeque<Vec<u8>>,
     bytes: usize,
 }
 
@@ -114,17 +128,24 @@ static WORKER_SPARES: Mutex<Vec<Weak<Mutex<Spares>>>> = Mutex::new(Vec::new());
 
 impl Spares {
     const fn new() -> Self {
-        Self { idle: Vec::new(), bytes: 0 }
+        Self { idle: VecDeque::new(), bytes: 0 }
     }
 
     /// The smallest buffer that holds `size`, if it wastes no more than an
     /// eighth of it: the cache is charged for whole buffers. Empty, and its
     /// old bytes are never exposed.
     fn take(&mut self, size: usize) -> Option<Vec<u8>> {
-        let (i, _) = self.idle.iter().enumerate()
-            .filter(|(_, data)| (size..=size + size / 8).contains(&data.capacity()))
-            .min_by_key(|(_, data)| data.capacity())?;
-        let data = self.idle.remove(i);
+        // The usual same-sized blocks are already in age order.
+        let data = if self.idle.front()?.capacity() == size {
+            self.idle.pop_front()?
+        } else {
+            let (i, _) = self.idle
+                .iter()
+                .enumerate()
+                .filter(|(_, data)| (size..=size + size / 8).contains(&data.capacity()))
+                .min_by_key(|(_, data)| data.capacity())?;
+            self.idle.remove(i)?
+        };
         self.bytes -= data.capacity();
         Some(data)
     }
@@ -137,11 +158,11 @@ impl Spares {
             return;
         }
         while self.bytes + capacity > SPARE_BYTES || self.idle.len() == SPARE_COUNT {
-            self.bytes -= self.idle.remove(0).capacity();
+            self.bytes -= self.idle.pop_front().unwrap().capacity();
         }
         data.clear();
         self.bytes += capacity;
-        self.idle.push(data);
+        self.idle.push_back(data);
     }
 }
 
@@ -992,6 +1013,26 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn spare_selection_preserves_age_after_wrap_and_middle_removal() {
+        let mut spares = Spares::new();
+        for _ in 0..SPARE_COUNT {
+            spares.put(Vec::with_capacity(4096));
+        }
+        let earlier = Vec::with_capacity(8500);
+        let first = earlier.as_ptr();
+        spares.put(earlier);
+        spares.put(Vec::with_capacity(8192));
+        spares.put(Vec::with_capacity(8500));
+        assert_eq!(spares.take(8192).unwrap().capacity(), 8192);
+        let closest = spares.take(8192).unwrap();
+        assert_eq!(closest.as_ptr(), first);
+        let oldest = spares.idle[0].as_ptr();
+        let exact = spares.take(4096).unwrap();
+        assert_eq!(exact.as_ptr(), oldest);
+        assert_eq!(spares.bytes, (SPARE_COUNT - 4) * 4096 + 8500);
+    }
+
+    #[test]
     fn spare_buffers_fit_closely_and_stay_within_one_workers_bound() {
         let mut spares = Spares::new();
         let buffer = |capacity| {
@@ -1056,7 +1097,7 @@ pub(super) mod tests {
             let (stream, code) = zlib_rs::compress_slice(&mut packed, &expected, Default::default());
             assert_eq!(code, zlib_rs::ReturnCode::Ok);
             // One entry a shard: each insert into a used shard evicts one.
-            let spare = SPARES.with(|spares| lock_spares(spares).idle.first().map(|data| data.as_ptr()));
+            let spare = SPARES.with(|spares| lock_spares(spares).idle.front().map(|data| data.as_ptr()));
             let data = decode(stream, size, size);
             assert_eq!(*data, expected);
             assert_eq!(data.capacity(), size);
@@ -1366,6 +1407,32 @@ pub(super) mod tests {
         assert_eq!((cache.used, cache.order.len(), cache.data.len()), (0, 0, 0));
         cache.insert(key(0), Arc::new(vec![3; 8]), 8, &mut Vec::new());
         assert_eq!(cache.get(&key(0)).unwrap().as_slice(), &[3; 8]);
+    }
+
+    #[test]
+    fn a_full_second_chance_pass_preserves_order_and_resets_each_reference_once() {
+        let mut cache = Shard::default();
+        let mut retired = Vec::with_capacity(3);
+        for i in 0..4 {
+            cache.insert(key(i), Arc::new(vec![i as u8; 8]), 32, &mut retired);
+        }
+        for start in 0..2 {
+            for i in start..start + 4 {
+                cache.get(&key(i)).unwrap();
+                cache.get(&key(i)).unwrap();
+            }
+            assert_eq!(cache.referenced, 4);
+            cache.insert(key(start + 4), Arc::new(vec![4; 8]), 32, &mut retired);
+            assert_eq!(retired.pop().unwrap()[0], start as u8);
+            assert_eq!(cache.order.front(), Some(&key(start + 1)));
+            assert_eq!(cache.referenced, 0);
+            assert_eq!(cache.cold, start == 0);
+        }
+        cache.get(&key(2)).unwrap();
+        cache.insert(key(6), Arc::new(vec![6; 8]), 32, &mut retired);
+        assert_eq!(retired.pop().unwrap()[0], 3);
+        assert_eq!(cache.referenced, 0);
+        assert!(cache.get(&key(2)).is_some());
     }
 
     #[test]

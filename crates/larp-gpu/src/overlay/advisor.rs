@@ -607,8 +607,13 @@ impl Diagnosis {
             Self::Measuring => return None,
             Self::VramFull { usage, fix } => ("VRAM is full".into(), usage.map(Usage::figure), fix.advice()),
             Self::LowMemory { left, shared } => {
-                let what = if shared { "Shared GPU memory is low" } else { "System memory is low" };
-                (what.into(), Some(format!("{:.1} GB left", gb(left))), "Close background apps")
+                // The limit is for RAM and pagefile together: RAM alone can have plenty of room.
+                let (what, tip) = if shared {
+                    ("Shared GPU memory is low", "Close background apps")
+                } else {
+                    ("Windows memory limit nearly reached", "Close apps, or see PC recommendations in the launcher")
+                };
+                (what.into(), Some(format!("{:.1} GB left", gb(left))), tip)
             }
             Self::CompilingShaders { left } => (
                 "Preparing shaders".into(),
@@ -634,11 +639,13 @@ impl Diagnosis {
             }
             Self::CpuBound { busy, frame_generation, upscaling } => {
                 let tip = if frame_generation {
-                    "Close background apps. Lower graphics won't help"
+                    // On 6 cores, 70 % draw distance with half the people and
+                    // traffic made 74 instead of about 60 FPS.
+                    "Lower draw distance and traffic. Close background apps"
                 } else if !upscaling {
                     "Turn on upscaling, then frame generation"
                 } else {
-                    "Turn on frame generation. Lower graphics won't help"
+                    "Turn on frame generation or lower draw distance and traffic"
                 };
                 ("CPU is the limit".into(), Some(format!("GPU {busy:.0}% busy")), tip)
             }
@@ -863,8 +870,8 @@ impl Cause {
                 (headline, detail)
             }
             Self::LowCommit { left } => (
-                format!("System memory is low, {:.1} GB left", gb(left)),
-                "The game may stutter or crash. Close background apps or free up disk space.".into(),
+                format!("Windows memory limit nearly reached, {:.1} GB left", gb(left)),
+                "The game may crash even if memory looks free. Close apps, or see PC recommendations in the launcher.".into(),
             ),
             Self::SharedFull { usage } => (
                 format!("Shared GPU memory nearly full, {}", usage.figure()),
@@ -1398,7 +1405,7 @@ mod tests {
         );
         assert!(diagnose(&cpu).limiter().unwrap().tip.unwrap().contains("Turn on frame generation"));
         let cpu_fg = AdvisorSample { gpu_busy: Some(54.0), ..s };
-        assert!(diagnose(&cpu_fg).limiter().unwrap().tip.unwrap().contains("Close background apps"));
+        assert!(diagnose(&cpu_fg).limiter().unwrap().tip.unwrap().contains("Lower draw distance"));
         let capped = AdvisorSample { cap: Some(60), fps: Some(59.4), gpu_busy: Some(40.0), ..s };
         assert_eq!(diagnose(&capped), Diagnosis::FrameCap { cap: 60 });
         let under_cap = AdvisorSample { cap: Some(60), fps: Some(50.0), ..s };
@@ -1877,7 +1884,7 @@ mod tests {
             assert!(text.chars().any(|ch| ch.is_ascii_lowercase()), "{text:?}");
             for word in text.split(|c: char| !c.is_ascii_alphabetic()).filter(|word| word.len() > 1) {
                 assert!(
-                    matches!(word, "CPU" | "GPU" | "VRAM" | "FPS" | "GB") || word != word.to_ascii_uppercase(),
+                    matches!(word, "CPU" | "GPU" | "VRAM" | "FPS" | "GB" | "PC") || word != word.to_ascii_uppercase(),
                     "{text}"
                 );
             }

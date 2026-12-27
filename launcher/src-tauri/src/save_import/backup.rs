@@ -153,6 +153,48 @@ pub(crate) fn before_update(base: &Path, version: &str) -> Result<()> {
     Ok(())
 }
 
+/// The native renderer plays with the same saves and is an experiment. They are
+/// copied before each start, unless the last such copy is the same.
+#[cfg(windows)]
+pub(crate) fn before_native(data_dir: &Path) -> Result<()> {
+    let title = crate::config::absolute(data_dir)?.join(TITLE);
+    let saves = title.join("saves");
+    if !regular_directory(&saves)? {
+        return Ok(());
+    }
+    let reason = Reason::Native.description();
+    let last = list(&title)?.into_iter().find(|b| b.reason == reason);
+    if last.is_some_and(|b| same_tree(&saves, &b.path).unwrap_or(false)) {
+        return Ok(());
+    }
+    snapshot(&title, Reason::Native)?;
+    Ok(())
+}
+
+/// Whether both folders hold the same files with the same bytes.
+#[cfg(windows)]
+fn same_tree(a: &Path, b: &Path) -> io::Result<bool> {
+    let names = |dir: &Path| -> io::Result<std::collections::BTreeMap<_, _>> {
+        fs::read_dir(dir)?.map(|e| e.and_then(|e| Ok((e.file_name(), e.file_type()?.is_dir())))).collect()
+    };
+    let all = names(a)?;
+    if all != names(b)? {
+        return Ok(false);
+    }
+    for (name, dir) in all {
+        let (a, b) = (a.join(&name), b.join(&name));
+        let same = if dir {
+            same_tree(&a, &b)?
+        } else {
+            fs::metadata(&a)?.len() == fs::metadata(&b)?.len() && fs::read(&a)? == fs::read(&b)?
+        };
+        if !same {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 pub(super) fn full_drive(error: anyhow::Error, dir: &Path) -> anyhow::Error {
     let full = error
         .chain()

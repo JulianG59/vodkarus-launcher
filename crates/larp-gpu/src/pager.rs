@@ -1490,12 +1490,13 @@ impl State {
             return;
         }
         for (&page, b) in self.blocks.iter_mut().filter(|(_, b)| b.tail != 0).take(calls) {
-            if self.tail_bytes <= cap {
-                break;
-            }
             let committed = std::mem::take(&mut b.tail);
             self.tail_bytes -= u64::from(committed) * PAGE as u64;
             self.pending_decommits.push(PendingDecommit { page: page + b.committed, order: None, committed });
+            // Stop before the filter scans more live blocks for another tail.
+            if self.tail_bytes <= cap {
+                break;
+            }
         }
     }
 
@@ -4150,9 +4151,12 @@ mod tests {
                     assert!(alloc_map_locked(t, st, resource_map(1, &[3 * PAGE as u64]).as_mut_ptr().cast()));
                 }
             }
-            // The share holds all eight tails, and none of them once it halves.
+            // Stop at the call limit first, then at the reduced byte cap.
             assert_eq!(st.tail_bytes, 8 * PAGE as u64);
             assert!(st.pending_decommits.is_empty());
+            st.trim_tails(4 * PAGE as u64, 1);
+            assert_eq!(st.tail_bytes, 7 * PAGE as u64);
+            assert_eq!(st.pending_decommits.len(), 1);
             st.enforce_cap(16 * PAGE as u64);
             assert_eq!(st.tail_bytes, 4 * PAGE as u64);
             assert_eq!(st.pending_decommits.len(), 4);

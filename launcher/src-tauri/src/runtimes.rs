@@ -60,6 +60,17 @@ enum Source {
     },
 }
 
+/// Files an earlier launcher installed. A newer version replaces them like a
+/// missing file; a file the player put there themselves is never one of these.
+const SUPERSEDED: &[&str] = &[
+    // MFGUnlocker.dll 1.7.3
+    "ae31d1d40ad47c017e7a61c94b40ee828475ebc544bf4a84711c70b7fa46db7c",
+];
+
+fn superseded(actual: &str) -> bool {
+    SUPERSEDED.iter().any(|old| old.eq_ignore_ascii_case(actual))
+}
+
 struct Package {
     id: &'static str,
     title: &'static str,
@@ -359,17 +370,17 @@ const PACKAGES: &[Package] = &[
     },
     Package {
         id: "mfg",
-        title: "Universal MFG-Unlocker 1.7.3",
+        title: "Universal MFG-Unlocker 1.8.1",
         detail: "Enables DLSS frame generation on RTX 20, 30 and 40 series cards.",
         folder: "mfg",
         source: Source::Archive {
-            url: "https://github.com/dashdogy/MFG-Unlocker/releases/download/v1.7.3/MFGUnlocker-v1.7.3.zip",
-            pin: Some("004a22747fd00aa0ea906b5d9a6f2f7ef35578631b7f3849da73cba811cd1222"),
+            url: "https://github.com/dashdogy/MFG-Unlocker/releases/download/v1.8.1/MFGUnlocker-v1.8.1.zip",
+            pin: Some("76c935760981f9870f63d5d0295ae75d4eeb69c97ccc6bdfc32fcdfab414fd1a"),
         },
         members: &[Member::new(
             "MFGUnlocker.dll",
             "MFGUnlocker.dll",
-            "ae31d1d40ad47c017e7a61c94b40ee828475ebc544bf4a84711c70b7fa46db7c",
+            "9e2173a119684b0352f3390cd762905239ffcc23ad52b1011949700c5d1e8fa7",
         )],
     },
 ];
@@ -468,12 +479,12 @@ fn status(root: &Path, package: &Package) -> Status {
         let file = dir.join(member.name);
         if !file.is_file() {
             missing.push(member.name);
-        } else if !File::open(file)
-            .ok()
-            .and_then(|file| hash(file, member.size_limit()).ok())
-            .is_some_and(|actual| actual.eq_ignore_ascii_case(member.sha256))
-        {
-            mismatched.push(member.name);
+            continue;
+        }
+        match File::open(file).ok().and_then(|file| hash(file, member.size_limit()).ok()) {
+            Some(actual) if actual.eq_ignore_ascii_case(member.sha256) => {}
+            Some(actual) if superseded(&actual) => missing.push(member.name),
+            _ => mismatched.push(member.name),
         }
     }
     // Nothing runs a license or notice. On its own it is no reason to call a
@@ -752,7 +763,7 @@ fn install_member(
     let backup = match file.persist_noclobber(destination) {
         Ok(_) => None,
         Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => {
-            if automatic {
+            if automatic && !File::open(destination).ok().and_then(|f| hash(f, MAX_MEMBER).ok()).is_some_and(|h| superseded(&h)) {
                 return Ok(());
             }
             let metadata = fs::symlink_metadata(destination)?;
@@ -1067,6 +1078,20 @@ mod tests {
         let refreshed = status(dir, &package);
         assert!(!refreshed.status.needs_bulk_install());
         assert!(refreshed.status.needs_explicit_install());
+    }
+
+    #[test]
+    fn the_unlockers_earlier_version_counts_as_missing_and_is_not_the_current_one() {
+        let mfg = lookup("mfg").unwrap();
+        for member in PACKAGES.iter().flat_map(|p| p.members) {
+            assert!(!superseded(member.sha256), "{} is current", member.name);
+        }
+        assert!(superseded("AE31D1D40AD47C017E7A61C94B40EE828475EBC544BF4A84711C70B7FA46DB7C"));
+        // Any other file is the player's own.
+        let temp = tempfile::tempdir().unwrap();
+        fs::create_dir(temp.path().join("mfg")).unwrap();
+        fs::write(temp.path().join("mfg/MFGUnlocker.dll"), b"player").unwrap();
+        assert!(status(temp.path(), mfg).status == State::Installed);
     }
 
     #[test]

@@ -19,7 +19,7 @@ import {
 } from '../render'
 import { playWhenDone, shadersReady } from '../preparation'
 import { currentFit, fitRange } from '../vram-fit'
-import { ShaderStats } from '../shaderStats'
+import { ShaderStats, preparesShaders } from '../shaderStats'
 import { state } from '../state'
 import { type LogLine, type ProcessKind } from '../types'
 import { esc } from '../ui'
@@ -41,7 +41,7 @@ function ingestLogMetrics(line: LogLine): void {
   if (state.process?.active && state.process.kind === 'play') {
     updateFrameMetrics(state.telemetry, text)
   }
-  if (state.process?.active && state.process.kind === 'shaders' && state.shaderStats.ingest(text)) updateShaderDrawer()
+  if (preparesShaders(state.process) && state.shaderStats.ingest(text)) updateShaderDrawer()
 }
 
 function updateShaderDrawer(): void {
@@ -52,7 +52,7 @@ function updateShaderDrawer(): void {
     if (state.shaderResult) summary.textContent = state.shaderStats.summary(state.shaderResult.interrupted, t, getLanguage())
   }
   const drawer = el('shader-drawer')
-  const show = !!state.process?.active && state.process.kind === 'shaders'
+  const show = preparesShaders(state.process)
   if (drawer) drawer.hidden = !show
   const limitEl = el('shader-compile-limit')
   if (limitEl) {
@@ -121,7 +121,7 @@ function updateShaderDrawer(): void {
 }
 
 function isPlaying(): boolean {
-  return !!state.process?.active && state.process.kind === 'play'
+  return !!state.process?.active && state.process.kind === 'play' && !state.process.preparing
 }
 
 export function gameFileWarning(): string {
@@ -133,8 +133,8 @@ export function gameFileWarning(): string {
 function playHeading(): [string, string] {
   if (isPlaying()) return [t('Playing'), t('Changes here apply the next time you start the game. Press F10 in game to change settings now.').replace('F10', otherBuild() ? 'F10' : (state.values?.menu_key ?? 'f10').toUpperCase())]
   if (showFirstRun()) return [t('Set up Vodkarus'), firstRunSubtitle()]
-  if (state.process?.active && state.process.kind === 'shaders') {
-    return [t('Preparing shaders'), playWhenDone()
+  if (preparesShaders(state.process)) {
+    return [t('Preparing shaders'), state.process!.kind === 'play' || playWhenDone()
       ? t('The game starts when preparation finishes.')
       : t('You can change settings while shaders are prepared.')]
   }
@@ -156,7 +156,7 @@ function renderFactsBarInner(): string {
   const { recommended, pending, verified } = selectedRuntimes()
   const checked = state.runtimesChecked && !!recommended.length
   const gameProblem = gameFileWarning()
-  const preparing = state.process?.active && state.process.kind === 'shaders'
+  const preparing = preparesShaders(state.process)
   const ready = shadersReady()
   const fact = (id: string, status: 'ok' | 'warn' | 'idle', label: string, detail: string, action: string, button: string): string => `
     <div class="fact-item ${status}" id="fact-${id}">
@@ -216,7 +216,7 @@ export function updateHomeFacts(): void {
   const other = otherBuild()
   const [profile, upscaling, output] = graphicsParts()
   const fit = currentFit()
-  const preparing = state.process?.active && state.process.kind === 'shaders'
+  const preparing = preparesShaders(state.process)
   const facts: [string, string, string?][] = other ? [
     [t('Game build'), buildTitle(other)],
     ...(other.external ? [[t('Shaders'), t('From your {0} installation', other.name)] as [string, string]] : []),

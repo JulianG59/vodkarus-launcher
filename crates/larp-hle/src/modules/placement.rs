@@ -286,6 +286,7 @@ fn mode() -> Mode {
 pub fn start() {
     if let Some(mask) = bound_to() {
         larp_gpu::set_frame_threads(mask.count_ones() as usize);
+        larp_gpu::driver_threads::set_frame_processors(mask as u64);
         larp_gpu::on_frame_thread(frame_thread);
         if background_ecores_mask().is_some() {
             larp_gpu::on_background_thread(bind_background_ecores);
@@ -911,7 +912,7 @@ pub extern "system" fn SetThreadGroupAffinity(
 pub fn effective_frame_threads() -> usize {
     bound_to()
         .map(|m| m.count_ones() as usize)
-        .unwrap_or_else(|| std::thread::available_parallelism().map_or(8, |n| n.get()))
+        .unwrap_or_else(|| larp_core::processors().map_or(8, |n| n.get()))
 }
 
 /// Caps title thread priority requests on 6-core/12-thread and smaller CPUs

@@ -1,3 +1,9 @@
+import type { ProcessStatus } from './types'
+
+/** Whether shaders are being prepared, on their own or before the native renderer starts the game. */
+export const preparesShaders = (process?: Pick<ProcessStatus, 'active' | 'kind' | 'preparing'> | null): boolean =>
+  !!process?.active && (process.kind === 'shaders' || !!process.preparing)
+
 // "PROGRESS" counts all containers. "prepared" counts successful containers
 // in its numerator and lists skipped containers separately.
 export class ShaderStats {
