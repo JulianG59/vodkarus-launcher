@@ -9,7 +9,7 @@ Version 1.5.0 (December 2026) is based on **[Vodka Continued](https://git.gtahub
 - Icarus look for the launcher and overlay, English by default with a language selector
 - Built-in single-player trainer with mouse, keyboard and controller support
 - Discord button and optional Rich Presence
-- [Coroq](https://git.gtahub.st/InternalEXE/coroq) as a second build to play with, downloaded only if you choose it
+- [Coroq](https://git.gtahub.st/InternalEXE/coroq) and [Victory Bogdy](https://git.victorybogdy.com/victory-bogdy/victory-bogdy) as further builds to play with, downloaded only if you choose them
 - Executables renamed to `vodkarus.exe` and `vodkarus-launcher.exe`, with updates from this repository
 
 ## Install
@@ -24,10 +24,20 @@ Version 1.5.0 (December 2026) is based on **[Vodka Continued](https://git.gtahub
 
 Choose it above **Play** in the launcher. The launcher then downloads two files to `%LOCALAPPDATA%\Vodkarus\coroq`, both checked against a fixed SHA-256: the official Coroq 1.5.1 release (about 450 MB) and the Vodkarus engine, which is built from Coroq's source with the Icarus look. Its complete source is attached to the same release.
 
-- Your saves and your mods are shared between both builds. Both load the same folders, so they are always the same. ReShade beside `vodkarus.exe` works in Vodkarus only.
-- The Icarus trainer runs in both builds, with the same settings. **Insert** opens it.
+- Your saves and your mods are shared between all builds. They load the same folders, so they are always the same. ReShade beside `vodkarus.exe` works in Vodkarus only.
+- The Icarus trainer runs in all builds, with the same settings. **Insert** opens it.
 - Coroq has its own settings in its F10 menu. The graphics settings of the launcher do not apply to it, except for the console profile.
 - **Remove Coroq** in the menu beside Play deletes the program and its shader cache.
+
+## Playing with Victory Bogdy
+
+**[VIctory Bogdy NVIDIA](https://git.victorybogdy.com/victory-bogdy/victory-bogdy)** by ByBogdy is a modified version of Coroq 1.5.1 under the GPL-3.0-or-later. It is not made or supported by Vodkarus, and Vodkarus is not made or supported by VIctory Bogdy. The launcher starts its official engine without changing it, and only offers it on PCs with an NVIDIA card (RTX 20 to 50, or GTX 10 and 16 without DLSS).
+
+- If you have installed it with its own launcher, Vodkarus starts that installation in place. The shaders you prepared there and the graphics settings you chose there are used, so nothing is prepared again. Vodkarus never changes or removes that installation.
+- Otherwise the launcher downloads the official 1.0.2 release (about 440 MB, checked against fixed SHA-256 values) to `%LOCALAPPDATA%\Vodkarus\bogdy`, with a shader cache of its own.
+- Saves, mods and the Icarus trainer are shared with Vodkarus, as in Coroq. The saves you made in its own launcher stay there and are not changed.
+- **Insert** opens the trainer, so the advanced panel of Victory Bogdy needs another key. You can choose one in its F10 menu.
+- **Victory Original** appears as well if you have installed it with its own launcher. It is that installation with its language, graphics and memory settings, with only the saves and mods of Vodkarus added. There is no Icarus trainer, so Insert opens its own panel.
 
 ## Mods
 

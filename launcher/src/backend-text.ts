@@ -4,7 +4,9 @@ import { getLanguage, t } from './i18n'
 // known messages for display only; the diagnostic log still receives the original.
 const formattedMessages: readonly [RegExp, string][] = [
   [/^Vodkarus could not resolve the import (\S+) \(0xC0000409\)\. See launcher\.log for details\.$/, 'Vodkarus could not resolve the import {0} (0xC0000409). See launcher.log for details.'],
-  [/^Coroq closed with an error \(code (\S+)\)\. Details: (.*)$/, 'Coroq closed with an error (code {0}). Details: {1}'],
+  [/^(Coroq|Victory Bogdy|Victory Original) closed with an error \(code (\S+)\)\. Details: (.*)$/, '{0} closed with an error (code {1}). Details: {2}'],
+  [/^(Coroq|Victory Bogdy|Victory Original) is not downloaded yet\. Open Vodkarus and download it first\.$/, '{0} is not downloaded yet. Open Vodkarus and download it first.'],
+  [/^Stop the game before removing (Coroq|Victory Bogdy|Victory Original)$/, 'Stop the game before removing {0}'],
   [/^containers\s+scanning for shaders \(files scanned: (\d+), unique shaders: (\d+), processed: (\d+)\)$/i, '{0} files scanned · {1} shaders found · {2} processed'],
   [/^This build needs an x86-64-v3 CPU\. Unavailable features: ([A-Z0-9., ]+)\.$/, 'This build needs an x86-64-v3 CPU. Unavailable features: {0}.'],
   [/^(\d+) hardware errors logged by Windows \(WHEA-Logger\) in the last 7 days\. An unstable CPU or RAM \(overclock, XMP\/EXPO, PBO\) causes random crashes, often during shader preparation\. Reset the BIOS to defaults or lower the CPU clock before changing drivers\.$/, '{0} hardware errors logged by Windows (WHEA-Logger) in the last 7 days. An unstable CPU or RAM (overclock, XMP/EXPO, PBO) causes random crashes, often during shader preparation. Reset the BIOS to defaults or lower the CPU clock before changing drivers.'],

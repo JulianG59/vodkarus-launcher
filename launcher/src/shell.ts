@@ -6,7 +6,7 @@ import { applyGraphicsPreset, resetExperimental, undoGraphicsPreset } from './gr
 import { clearTrimUndo, handleFitAction } from './vram-fit'
 import { setPlayWhenDone } from './preparation'
 import { checkForUpdates, dismissUpdate, drawUpdateUi, guardRepeat, menuOpener, noteMenuOpener, placeMenu, positionUpdateMenu, showPreviousVersions, showUpdate, updateLocksClose } from './updates'
-import { chooseBuild, coroqMissing, coroqSelected, removeCoroq, toggleCoroqDownload, updateBuildPicker } from './coroq'
+import { chooseBuild, missingBuild, otherBuild, removeBuild, toggleBuildDownload, updateBuildPicker } from './builds'
 import { icons, pathsReady } from './controls'
 import { refreshDisplays } from './displays'
 import { flashCopied, renderNotice, setNotice, updateSyncPill } from './feedback'
@@ -568,10 +568,11 @@ function renderPane(...only: Tab[]): void {
 }
 
 async function launchProcess(kind: ProcessKind, playAfter = false): Promise<void> {
-  if (kind === 'play' && coroqMissing()) return toggleCoroqDownload()
-  // Coroq brings its own runtimes.
-  const coroq = kind === 'play' && coroqSelected()
-  const installing = kind === 'play' && !coroq ? state.runtimeAuto?.active : undefined
+  const missing = kind === 'play' ? missingBuild() : undefined
+  if (missing) return toggleBuildDownload(missing)
+  // The other builds bring their own runtimes.
+  const other = kind === 'play' && !!otherBuild()
+  const installing = kind === 'play' && !other ? state.runtimeAuto?.active : undefined
   if (state.starting && installing) {
     const stopped = state.runtimeAuto!.stop(true)
     updateChrome()
@@ -607,7 +608,7 @@ async function launchProcess(kind: ProcessKind, playAfter = false): Promise<void
     // status resets the counters for the new child.
     if (!installing) setNotice()
     // Recheck edits and setup after waiting for the DLL writer to release its lock.
-    if (kind === 'play' && !coroq && state.runtimeAuto) {
+    if (kind === 'play' && !other && state.runtimeAuto) {
       await state.runtimeAuto.beforePlay(installing)
       await flushPendingWrites()
       if (requiredSetupFailure() || state.process?.active || state.runtimeBusy || state.setupBusy || state.updateInstalling ||
@@ -827,10 +828,12 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
       break
     case 'build-vodkarus':
     case 'build-coroq':
+    case 'build-bogdy':
+    case 'build-bogdy-original':
       await chooseBuild(name.slice('build-'.length))
       break
-    case 'coroq-remove':
-      await removeCoroq()
+    case 'remove-build':
+      await removeBuild()
       break
     case 'prepare-play':
       if (!state.ready || isBusyProcess()) return

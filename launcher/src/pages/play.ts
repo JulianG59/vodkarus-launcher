@@ -1,6 +1,6 @@
 import { backendText } from '../backend-text'
 import { defaultUpscalerMode, icons, outputSize } from '../controls'
-import { coroqMissing, coroqSelected } from '../coroq'
+import { buildTitle, missingBuild, otherBuild } from '../builds'
 import { updateFrameMetrics } from '../frameMetrics'
 import { activeConsoleProfile } from '../graphics-presets'
 import { getLanguage, listSeparator, t } from '../i18n'
@@ -131,7 +131,7 @@ export function gameFileWarning(): string {
 }
 
 function playHeading(): [string, string] {
-  if (isPlaying()) return [t('Playing'), t('Changes here apply the next time you start the game. Press F10 in game to change settings now.').replace('F10', coroqSelected() ? 'F10' : (state.values?.menu_key ?? 'f10').toUpperCase())]
+  if (isPlaying()) return [t('Playing'), t('Changes here apply the next time you start the game. Press F10 in game to change settings now.').replace('F10', otherBuild() ? 'F10' : (state.values?.menu_key ?? 'f10').toUpperCase())]
   if (showFirstRun()) return [t('Set up Vodkarus'), firstRunSubtitle()]
   if (state.process?.active && state.process.kind === 'shaders') {
     return [t('Preparing shaders'), playWhenDone()
@@ -143,8 +143,9 @@ function playHeading(): [string, string] {
   }
   const warning = firstRunReady() && gameFileWarning()
   if (warning) return [warning, [t('System'), t('Health')].join(' → ')]
-  if (firstRunReady() && coroqSelected()) {
-    return [coroqMissing() ? 'Coroq ' + state.coroq!.version : t('Ready to play'), t('A separate build by InternalEXE with its own settings.')]
+  const other = firstRunReady() && otherBuild()
+  if (other) {
+    return [missingBuild() ? buildTitle(other) : t('Ready to play'), t('A separate build by {0} with its own settings.', other.author)]
   }
   const gpu = compactGpuName(state.hardware?.gpu)
   const vram = state.hardware?.vramBytes
@@ -212,12 +213,13 @@ export function graphicsSummary(): string {
 export function updateHomeFacts(): void {
   const host = el('home-facts')
   if (!host) return
-  const coroq = coroqSelected()
+  const other = otherBuild()
   const [profile, upscaling, output] = graphicsParts()
   const fit = currentFit()
   const preparing = state.process?.active && state.process.kind === 'shaders'
-  const facts: [string, string, string?][] = coroq ? [
-    [t('Game build'), 'Coroq ' + state.coroq!.version],
+  const facts: [string, string, string?][] = other ? [
+    [t('Game build'), buildTitle(other)],
+    ...(other.external ? [[t('Shaders'), t('From your {0} installation', other.name)] as [string, string]] : []),
     [t('Settings'), t('In its own menu')],
     [t('Saves'), t('Shared with Vodkarus')],
     [t('Mods'), t('Shared with Vodkarus')],
@@ -234,7 +236,7 @@ export function updateHomeFacts(): void {
     host.innerHTML = html
     lastFacts.set(host, html)
   }
-  el('home-hint')!.textContent = t('{0} opens the settings in the game', coroq ? 'F10' : (state.values.menu_key ?? 'f10').toUpperCase())
+  el('home-hint')!.textContent = t('{0} opens the settings in the game', other ? 'F10' : (state.values.menu_key ?? 'f10').toUpperCase())
 }
 
 function updateQuickGraphics(): void {

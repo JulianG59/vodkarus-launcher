@@ -1,6 +1,6 @@
 [package]
 name = "vodkarus-host"
-description = "Brings the Vodkarus mods folder and the Icarus trainer into Coroq through its script hook"
+description = "Brings the Vodkarus mods folder and the Icarus trainer into the other builds through their script hook"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

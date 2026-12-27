@@ -59,7 +59,7 @@ pub fn is_settings(name: &str) -> bool {
     matches!(extension(name).as_str(), "ini" | "json" | "toml" | "cfg" | "conf" | "yaml" | "yml" | "xml" | "txt")
 }
 
-fn program(name: &str) -> bool {
+pub fn program(name: &str) -> bool {
     matches!(
         extension(name).as_str(),
         "exe" | "msi" | "com" | "scr" | "bat" | "cmd" | "ps1" | "psm1" | "vbs" | "wsf" | "lnk" | "reg" | "sh" | "py" | "elf"

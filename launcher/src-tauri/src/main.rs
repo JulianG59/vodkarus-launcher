@@ -2,7 +2,9 @@
 
 mod benchmark;
 mod bindings;
+mod bogdy;
 mod budget;
+mod builds;
 mod config;
 mod coroq;
 mod cpu;
@@ -1011,7 +1013,7 @@ fn finish_close(
 fn setup_launcher(app: &AppHandle) -> Result<()> {
     let base = platform::base_dir(&shortcut::launcher_path(app)?, || Ok(app.path().app_config_dir()?))?;
     app.manage(Launcher::new(base));
-    app.manage(coroq::Download::default());
+    app.manage(builds::Download::default());
     app.manage(mods::browse::Work::default());
     instance::enter(app)?;
     if platform::UPDATES { updater::cleanup_old_launcher(); }
@@ -1115,7 +1117,7 @@ fn main() {
             begin_runtime_batch,
             cancel_runtime_batch,
             install_runtimes,
-            coroq::coroq_status,
+            builds::build_status,
             mods::browse::browse_mods,
             mods::browse::mod_offer,
             mods::browse::review_mod,
@@ -1125,9 +1127,9 @@ fn main() {
             mods::browse::set_mod_auto_update,
             mods::browse::update_mods,
             mods::browse::open_mod_page,
-            coroq::install_coroq,
-            coroq::cancel_coroq,
-            coroq::remove_coroq,
+            builds::install_build,
+            builds::cancel_build,
+            builds::remove_build,
             import_runtime,
             check_update,
             previous_releases,

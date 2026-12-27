@@ -510,7 +510,7 @@ if ($SkipBuild) {
         $inputs.pgoProfdataSha256 = $profileHash
     }
     Invoke-Build $repo $runtimeEnv { cargo @selector build --release --locked -p larp --target $targetTriple }
-    # The trainer and the mods for the Coroq build. The launcher carries this file.
+    # The trainer and the mods for the other builds. The launcher carries this file.
     Invoke-Build $repo $runtimeEnv { cargo @selector build --release --locked -p vodkarus-host --target $targetTriple }
     $hostDll = Join-Path $TargetDir "$targetTriple\release\vodkarus_host.dll"
     if (-not (Test-Path -LiteralPath $hostDll)) { throw "Missing '$hostDll'." }
@@ -552,7 +552,7 @@ Assert-BuildId 'vodkarus-launcher.exe' ([IO.File]::ReadAllBytes($launcherExe)) $
 Assert-ReleaseMark ([IO.File]::ReadAllBytes($launcherExe)) $version
 # Without its engine, the Coroq build cannot be downloaded.
 $coroqSource = Get-Content -Raw -LiteralPath (Join-Path $launcherDir 'src-tauri\src\coroq.rs')
-if ($coroqSource -match 'ENGINE_SHA256: &str = "0{64}"') { throw 'Set ENGINE_SHA256 in coroq.rs first (docs/development/coroq.md).' }
+if ($coroqSource -match 'ENGINE_SHA256: &str = "0{64}"') { throw 'Set ENGINE_SHA256 in coroq.rs first (docs/development/builds.md).' }
 if ($coroqSource -notmatch [regex]::Escape("/releases/download/v$version/vodkarus-engine-")) {
     Write-Host 'The engine comes from an earlier release. Set ENGINE_URL in coroq.rs if it changed.'
 }

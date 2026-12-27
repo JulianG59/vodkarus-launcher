@@ -84,6 +84,11 @@ pub(super) fn latest_release(repo: &str) -> Result<Vec<u8>> {
     releases::latest(repo)
 }
 
+/// Releases of any kind, the newest first.
+pub(super) fn recent_releases(repo: &str) -> Result<Vec<u8>> {
+    releases::recent(repo)
+}
+
 /// The mod browser knows where its files came from. `None` forgets them.
 pub(super) fn record(base: &Path, files: &[PathBuf], source: Option<(&str, &str)>) -> Result<()> {
     let mut records = load(base)?;

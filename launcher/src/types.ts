@@ -128,7 +128,7 @@ export interface Config {
   rainFixDefaultV090: boolean
   rememberWindowState: boolean
   paths: Paths
-  /** What Play starts: 'vodkarus' or 'coroq'. */
+  /** What Play starts: 'vodkarus', 'coroq', 'bogdy' or 'bogdy-original'. */
   build: string
   launch: LaunchOptions
   activeProfile: string
@@ -137,14 +137,20 @@ export interface Config {
   language: Language
 }
 
-export interface CoroqStatus {
+export interface BuildStatus {
+  id: string
+  name: string
+  author: string
+  /** Runs on this PC. */
   available: boolean
   installed: boolean
+  /** Installed by the build's own launcher, which also updates and removes it. */
+  external: boolean
   version: string
   downloadSize: number
 }
 
-export interface CoroqProgress {
+export interface BuildProgress {
   /** Unpacking counts files instead of bytes. */
   installing: boolean
   done: number

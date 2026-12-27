@@ -70,8 +70,8 @@ impl RunningChild {
     ) -> Result<Self> {
         use anyhow::Context;
         let program = std::path::PathBuf::from(cmd.get_program());
-        let starting = if program.ends_with("coroq-engine.exe") {
-            "Starting coroq-engine.exe"
+        let starting = if crate::builds::is_engine(&program) {
+            "Starting the engine of the chosen build"
         } else {
             "Starting vodkarus.exe"
         };
@@ -88,8 +88,8 @@ impl RunningChild {
         }
         // The open child handle keeps this PID from being recycled.
         let pid = self.child.id();
-        if self.stop_deadline.is_none() && crate::coroq::signal_quit(&self.program, pid) {
-            self.stop_deadline = Some(Instant::now() + COROQ_GRACE);
+        if self.stop_deadline.is_none() && crate::builds::signal_quit(&self.program, pid) {
+            self.stop_deadline = Some(Instant::now() + BUILD_GRACE);
         }
         if force_stop(&mut self.stop_deadline, Instant::now(), || {
             request_close(pid)
@@ -105,8 +105,8 @@ impl RunningChild {
 // pipeline cache and disarms the NR session marker. The runner keeps draining
 // child output meanwhile. A hung window must not extend this on each poll.
 const CLOSE_GRACE: Duration = Duration::from_secs(5);
-/// Coroq needs about six seconds to end its save and graphics work.
-const COROQ_GRACE: Duration = Duration::from_secs(20);
+/// The other builds need about six seconds to end their save and graphics work.
+const BUILD_GRACE: Duration = Duration::from_secs(20);
 
 /// Asks for a close on the first call only. True once the child must be
 /// killed: the grace is over, or nothing could be asked.

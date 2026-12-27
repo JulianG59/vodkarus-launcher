@@ -1,16 +1,18 @@
-//! The Vodkarus side of the Coroq build. Coroq loads this DLL as a script hook
-//! (`COROQ_LOAD_DLLS`) and calls [`coroq_on_title_mapped`] before the title's
-//! first code. It loads VISE and the mods from the Vodkarus folder itself
-//! (`VODKARUS_HOME`), so both builds always run the same files, then starts the
+//! The Vodkarus side of the other builds. Coroq and Victory Bogdy load this DLL as
+//! a script hook (`COROQ_LOAD_DLLS`, `BOGDY_LOAD_DLLS`) and call
+//! [`coroq_on_title_mapped`] before the title's first code. It loads VISE and the mods from the Vodkarus folder itself
+//! (`VODKARUS_HOME`), so all builds always run the same files, then starts the
 //! Icarus trainer with the same settings as in `vodkarus.exe`.
 #![cfg(windows)]
+
+mod engine_input;
 
 use std::ffi::c_void;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use vodkarus_mods::{describe, load_mods};
+use vodkarus_mods::{ModEvent, describe, load_mods};
 
 type CursorHook = extern "C" fn(i32);
 static CURSOR: OnceLock<CursorHook> = OnceLock::new();
@@ -65,6 +67,16 @@ fn load_vise(home: &Path) {
     }
 }
 
+/// The launcher's copy of Menyoo. In `vodkarus.exe` it is there before all mods.
+fn load_menyoo() {
+    let Some(dll) = std::env::var_os("VODKARUS_MENYOO").map(PathBuf::from).filter(|p| p.is_absolute()) else { return };
+    let event = match load(&dll) {
+        Ok(()) => ModEvent::Loaded(dll),
+        Err(code) => ModEvent::Failed(dll, code),
+    };
+    println!("{}", describe(&event));
+}
+
 /// # Safety
 /// `info` is Coroq's title description or null.
 #[unsafe(no_mangle)]
@@ -77,16 +89,18 @@ pub unsafe extern "C" fn coroq_on_title_mapped(info: *const TitleInfo) -> i32 {
     if let Some(home) = &home {
         // SAFETY: a NUL-terminated absolute path.
         unsafe { AddDllDirectory(wide(home).as_ptr()) };
+        load_menyoo();
         load_vise(home);
         if !load_mods(Some(home), load, |event| println!("{}", describe(&event))) {
             println!("Mods are off.");
         }
     }
     let settings = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).or(home).unwrap_or_default();
-    if let Some(&hook) = CURSOR.get() {
+    let trainer = vodkarus_trainer::start(&settings.join("Vodkarus").join("trainer"));
+    if trainer && let Some(hook) = CURSOR.get().copied().or_else(engine_input::take) {
         vodkarus_trainer::set_cursor_hook(hook);
     }
-    if vodkarus_trainer::start(&settings.join("Vodkarus").join("trainer")) {
+    if trainer {
         println!("Vodkarus trainer on: Insert opens the menu.");
     }
     0

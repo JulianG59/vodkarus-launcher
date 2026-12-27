@@ -1895,6 +1895,7 @@
 #canvas .home .launch-group {
   grid-column: 3;
   grid-row: 2;
+  justify-self: end;
   gap: 0;
   margin-bottom: 26px;
   border-radius: 34px;

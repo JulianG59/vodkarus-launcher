@@ -122,8 +122,18 @@ pub(super) fn latest_tag(repo: &str) -> Result<String> {
 
 /// The latest stable release of a repository, as its host describes it.
 pub(super) fn latest(repo: &str) -> Result<Vec<u8>> {
-    // Revalidate even a hand-edited registry. No mirror, redirects, or retries.
-    let repo = repository(repo)?;
+    fetch(repository(repo)?)
+}
+
+/// The last releases, previews included.
+pub(super) fn recent(repo: &str) -> Result<Vec<u8>> {
+    let mut repo = repository(repo)?;
+    repo.endpoint = format!("{}?per_page=5", repo.endpoint.trim_end_matches("/latest"));
+    fetch(repo)
+}
+
+// Revalidate even a hand-edited registry. No mirror, redirects, or retries.
+fn fetch(repo: Repository) -> Result<Vec<u8>> {
     let response = Client::builder()
         .https_only(true)
         .referer(false)

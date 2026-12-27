@@ -176,10 +176,16 @@ pub(super) fn load(base: &Path, refresh: bool) -> Result<(Vec<Listing>, bool)> {
     let fresh = fs::metadata(&cache)
         .and_then(|meta| meta.modified())
         .is_ok_and(|time| SystemTime::now().duration_since(time).is_ok_and(|age| age < FRESH));
-    if fresh && !refresh && let Some(mods) = saved() {
+    // An earlier version saved the list without Mango Menu.
+    let whole = |mods: &Vec<Listing>| mods.iter().any(|entry| super::menus::is_mango(&entry.repo));
+    if fresh && !refresh && let Some(mods) = saved().filter(whole) {
         return Ok((mods, false));
     }
-    match fetch().and_then(|bytes| Ok((parse(&bytes)?, bytes))) {
+    let complete = |bytes| {
+        let old = super::super::read_optional(&cache, LIMIT).ok().flatten();
+        super::menus::list_mango(bytes, old.as_deref(), super::release)
+    };
+    match fetch().map(complete).and_then(|bytes| Ok((parse(&bytes)?, bytes))) {
         Ok((mods, bytes)) => {
             // Without the copy, the next start only has to ask again.
             let _ = crate::settings::atomic_write(&cache, &bytes);
@@ -229,7 +235,7 @@ mod tests {
     #[test]
     fn a_saved_list_is_used_while_it_is_fresh() {
         let temp = tempfile::tempdir().unwrap();
-        let json = br#"{"mods":[{"id":"a","name":"A","repo":"o/a","category":"fun","gh":{"release":{"tag":"v1"}}}]}"#;
+        let json = br#"{"mods":[{"id":"a","name":"A","repo":"Lorkydey/MangoMenu","category":"menus","gh":{"release":{"tag":"v1"}}}]}"#;
         fs::write(temp.path().join(CACHE), json).unwrap();
         let (mods, old) = load(temp.path(), false).unwrap();
         assert!(mods.len() == 1 && !old);

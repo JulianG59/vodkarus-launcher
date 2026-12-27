@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+Keep your shader cache: the Vodkarus shaders are unchanged.
+
+- Added **Victory Bogdy** (by ByBogdy) as a third build above Play, for NVIDIA cards. An existing installation is used in place, with the shaders already prepared for it. Without one, the launcher downloads the official release.
+- Saves, mods and the Icarus trainer are shared with it, as with Coroq.
+- Added **Victory Original** for an existing Victory Bogdy installation: the same engine with the settings of its own launcher and without the Icarus trainer, but with your Vodkarus saves and mods.
+- Menyoo installed beside `vodkarus.exe` (as `dxgi.dll` or `version.dll`) now also loads in Coroq and Victory Bogdy, with the same settings.
+- **Menyoo** and **Mango Menu** can be installed under **Find mods** and update themselves like other mods, also if you copied them in by hand. Your settings, outfits and saved vehicles stay. Mango Menu brings its own `ViceHook.dll`, unless Kerosene is installed.
+
 ## 1.5.0 - Mods page, and Icarus in Coroq
 
 Keep your shader cache: the Vodkarus shaders are unchanged.

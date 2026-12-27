@@ -107,7 +107,7 @@ import {
 } from './types'
 import { navigationIndex } from './ui'
 import { invoke } from '@tauri-apps/api/core'
-import { coroqProgressed, refreshCoroq } from './coroq'
+import { buildProgressed, refreshBuilds } from './builds'
 import { listen } from '@tauri-apps/api/event'
 import './mods.css'
 import './theme.css'
@@ -640,7 +640,7 @@ async function main(): Promise<void> {
       updateTopbarLiveChip()
       drawRuntimeProgress()
     }),
-    listen<import('./types').CoroqProgress>('coroq-progress', ({ payload }) => coroqProgressed(payload)),
+    listen<import('./types').BuildProgress>('build-progress', ({ payload }) => buildProgressed(payload)),
     listen<{ name: string; done: number; total: number }>('mod-progress', ({ payload }) => modProgressed(payload)),
     listen<UpdateProgress>('update-progress', ({ payload }) => {
       state.updateProgress = payload
@@ -668,7 +668,7 @@ async function main(): Promise<void> {
   deliverStartupStatus(state.boot.startupStatus)
 
   void refreshReady()
-  void refreshCoroq()
+  void refreshBuilds()
   const settings = refreshSettings()
   void refreshBindings()
   const runtimes = state.config.paths.larpExe ? refreshRuntimes(false) : undefined

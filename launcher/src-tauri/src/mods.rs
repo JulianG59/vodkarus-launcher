@@ -78,6 +78,16 @@ pub struct ViseItem {
     path: PathBuf,
 }
 
+/// Menyoo beside `vodkarus.exe`, under the name of a Windows DLL, and its bytes.
+/// Its own installer recognizes it by this export as well.
+pub(crate) fn menyoo_beside(dir: &Path) -> Option<(PathBuf, Vec<u8>)> {
+    const MARK: &[u8] = b"MenyooDX12ProxyMarker";
+    ["dxgi.dll", "version.dll"].iter().map(|name| dir.join(name)).find_map(|path| {
+        let bytes = fs::read(&path).ok()?;
+        bytes.windows(MARK.len()).any(|part| part == MARK).then_some((path, bytes))
+    })
+}
+
 fn safe_name(name: &str) -> bool {
     let stem = name
         .split('.')

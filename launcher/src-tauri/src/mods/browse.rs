@@ -1,5 +1,5 @@
-//! Find, install and update mods from the launcher. Vodkarus and Coroq load
-//! the same folders, so whatever is installed here is the same in both.
+//! Find, install and update mods from the launcher. All builds load the same
+//! folders, so whatever is installed here is the same in each of them.
 //!
 //! A download is checked against the hash GitHub publishes for it, sorted
 //! ([`package`]) and staged beside the mods. Only then do files change, all of
@@ -25,8 +25,10 @@ use super::{create_dir, metadata, quit_game, read_optional, runner, updates, vis
 use crate::{Launcher, Reply, change_mod, config::Config, reply, settings};
 
 mod catalogue;
+mod menus;
 mod package;
 
+use menus::Menu;
 use package::{File, Root, is_code, is_settings};
 
 const RECORDS: &str = "mod-installs.json";
@@ -80,18 +82,30 @@ fn save(base: &Path, records: &Records) -> Result<()> {
     settings::atomic_write(&base.join(RECORDS), &serde_json::to_vec_pretty(records)?).context("Saving the installed mods")
 }
 
+/// With the menus that were copied in by hand.
+fn known(base: &Path, config: &Config) -> Result<Records> {
+    let mut records = load(base)?;
+    // Without a Vodkarus folder there is nothing to find.
+    if let Ok(roots) = Roots::new(config) {
+        menus::adopt(&roots, &mut records)?;
+    }
+    Ok(records)
+}
+
 /// The folders both builds load from.
 struct Roots {
     mods: PathBuf,
     plugins: PathBuf,
     scripts: PathBuf,
+    /// Menyoo beside `vodkarus.exe` instead of in the mods folder.
+    menyoo: Option<PathBuf>,
 }
 
 impl Roots {
     fn new(config: &Config) -> Result<Self> {
         let dir = runner(config)?;
         let vise = vise_config(dir)?;
-        Ok(Self { mods: dir.join("mods"), plugins: vise.plugins, scripts: vise.scripts })
+        Ok(Self { mods: dir.join("mods"), plugins: vise.plugins, scripts: vise.scripts, menyoo: super::menyoo_beside(dir).map(|(path, _)| path) })
     }
 
     fn of(&self, root: Root) -> &Path {
@@ -103,6 +117,9 @@ impl Roots {
     }
 
     fn logical(&self, root: Root, path: &str) -> PathBuf {
+        if let Some(dll) = self.menyoo.as_ref().filter(|_| root == Root::Mods && menus::beside_menyoo(path)) {
+            return menus::in_menyoo(dll, path);
+        }
         path.split('/').fold(self.of(root).to_owned(), |full, part| full.join(part))
     }
 
@@ -115,6 +132,9 @@ impl Roots {
             if root != Root::Mods {
                 names.push(self.of(root).join(".disabled").join(path));
             }
+        }
+        if self.menyoo.is_some() && root == Root::Mods && menus::beside_menyoo(path) {
+            names.push(self.mods.join(path));
         }
         for name in names {
             if metadata(&name)?.is_some_and(|meta| meta.is_file()) {
@@ -143,6 +163,8 @@ fn hash(mut source: impl Read) -> Result<String> {
 #[derive(Clone, Debug, Deserialize)]
 struct Release {
     tag_name: String,
+    #[serde(default)]
+    published_at: Option<String>,
     draft: bool,
     prerelease: bool,
     assets: Vec<Asset>,
@@ -158,11 +180,15 @@ struct Asset {
 }
 
 fn release(repo: &str) -> Result<Release> {
-    let release: Release =
-        serde_json::from_slice(&updates::latest_release(repo)?).map_err(|_| anyhow::anyhow!("Invalid release metadata."))?;
+    let previews = Menu::of(repo) == Some(Menu::Mango);
+    let release: Release = if previews {
+        menus::newest(&updates::recent_releases(repo)?)?
+    } else {
+        serde_json::from_slice(&updates::latest_release(repo)?).map_err(|_| anyhow::anyhow!("Invalid release metadata."))?
+    };
     ensure!(
         !release.draft
-            && !release.prerelease
+            && (previews || !release.prerelease)
             && (1..=255).contains(&release.tag_name.len())
             && !release.tag_name.chars().any(char::is_control),
         "Invalid release metadata."
@@ -301,7 +327,7 @@ fn runs_on_vise(mut source: impl Read) -> Result<bool> {
 }
 
 /// Sorts a download and unpacks what belongs to the mod.
-fn unpack(mut source: fs::File, asset: &str, stage: &Path) -> Result<(Vec<Staged>, Vec<String>)> {
+fn unpack(mut source: fs::File, asset: &str, stage: &Path, menu: Option<(Menu, &Roots)>) -> Result<(Vec<Staged>, Vec<String>)> {
     let zip = asset.to_ascii_lowercase().ends_with(".zip");
     let mut archive = if zip { Some(zip::ZipArchive::new(source.try_clone()?).context("Opening the download")?) } else { None };
     let names = match &mut archive {
@@ -314,10 +340,16 @@ fn unpack(mut source: fs::File, asset: &str, stage: &Path) -> Result<(Vec<Staged
         None => vec![(asset.to_owned(), source.metadata()?.len())],
     };
     let shared = std::cell::RefCell::new(archive);
-    let package::Plan { files, skipped } = package::plan(&names, |index| match &mut *shared.borrow_mut() {
-        Some(archive) => runs_on_vise(archive.by_index(index)?),
-        None => runs_on_vise(&source),
-    })?;
+    let plan = || {
+        package::plan(&names, |index| match &mut *shared.borrow_mut() {
+            Some(archive) => runs_on_vise(archive.by_index(index)?),
+            None => runs_on_vise(&source),
+        })
+    };
+    let package::Plan { files, skipped } = match menu {
+        Some((menu, roots)) => menu.plan(roots, &names, plan)?,
+        None => plan()?,
+    };
     let mut archive = shared.into_inner();
     source.seek(SeekFrom::Start(0))?;
     let mut staged = Vec::with_capacity(files.len());
@@ -359,7 +391,8 @@ fn prepare(config: &Config, wanted: &Wanted, release: &Release, asset: &Asset, c
     // The same drive as the mods, so that putting files in place is a rename.
     let stage = tempfile::Builder::new().prefix(STAGE).tempdir_in(dir)?;
     let source = download(asset, stage.path(), cancel, report)?;
-    let (files, skipped) = unpack(source, &asset.name, stage.path())?;
+    let roots = Roots::new(config)?;
+    let (files, skipped) = unpack(source, &asset.name, stage.path(), Menu::of(wanted.repo).map(|menu| (menu, &roots)))?;
     Ok(Prepared {
         id: wanted.id.into(),
         name: wanted.name.into(),
@@ -427,6 +460,7 @@ fn apply(base: &Path, config: &Config, prepared: Prepared, vise: impl Fn(&Config
     }
     let roots = Roots::new(config)?;
     let before = records.mods.get(&prepared.id).map(|m| m.files.clone()).unwrap_or_default();
+    let menu = Menu::of(&prepared.repo);
     let same = |a: &Record, b: &Record| a.root == b.root && a.path.eq_ignore_ascii_case(&b.path);
     let mut swap = Swap { stage: prepared.stage.path(), done: Vec::new() };
     let mut files = Vec::with_capacity(prepared.files.len());
@@ -435,7 +469,10 @@ fn apply(base: &Path, config: &Config, prepared: Prepared, vise: impl Fn(&Config
             let old = before.iter().find(|old| same(old, &new.record));
             let existing = roots.existing(new.record.root, &new.record.path)?;
             if let Some(existing) = &existing
-                && keeps(existing, &new.record, old)?
+                && match menu {
+                    Some(menu) => menu.keeps(&roots, &new.record.path),
+                    None => keeps(existing, &new.record, old)?,
+                }
             {
                 // Remember the settings this mod came with, never the player's.
                 if old.is_some() {
@@ -444,6 +481,9 @@ fn apply(base: &Path, config: &Config, prepared: Prepared, vise: impl Fn(&Config
                 continue;
             }
             let target = existing.unwrap_or_else(|| roots.logical(new.record.root, &new.record.path));
+            if menu.is_some_and(|menu| menu.backs_up(&new.record.path)) && target.is_file() {
+                let _ = fs::copy(&target, target.with_added_extension("bak"));
+            }
             swap.put(Some(&new.file), &target)?;
             files.push(new.record.clone());
         }
@@ -482,7 +522,7 @@ fn owned_by_others(records: &Records, id: &str, file: &Record) -> bool {
 
 /// Settings the player changed stay, for the next time the mod is installed.
 fn remove(base: &Path, config: &Config, id: &str) -> Result<()> {
-    let mut records = load(base)?;
+    let mut records = known(base, config)?;
     let installed = records.mods.get(id).context("This mod is not installed.")?.clone();
     let dir = runner(config)?;
     let roots = Roots::new(config)?;
@@ -617,7 +657,7 @@ fn listed(base: &Path, id: &str) -> Result<catalogue::Listing> {
 
 fn browser(base: &Path, config: &Config, refresh: bool) -> Result<Browser> {
     let (mods, offline) = catalogue::load(base, refresh)?;
-    let records = load(base)?;
+    let records = known(base, config)?;
     Ok(Browser { mods, offline, auto_update: records.auto, installed: present(config, &records) })
 }
 
@@ -725,7 +765,7 @@ pub async fn update_mods(app: AppHandle, config: Config, automatic: bool) -> Rep
         reply((|| {
             let state = app.state::<Launcher>().inner().clone();
             let work = app.state::<Work>();
-            let records = load(&state.base)?;
+            let records = known(&state.base, &config)?;
             if (automatic && !records.auto) || records.mods.is_empty() || state.runner.busy() {
                 return Ok(Vec::new());
             }

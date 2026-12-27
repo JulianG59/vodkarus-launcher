@@ -1,4 +1,5 @@
 use super::*;
+use crate::builds::{self, Build};
 
 // umu probes our Wine Z: argument as a Unix path. Keep passing that argument
 // for GE's stdout and exit status. Only clarify the exact probe for the
@@ -232,9 +233,9 @@ impl Runner {
         let vendor = hardware.vendor_id;
         let nvidia = configure_for_vendor(&mut config, kind, vendor)?;
         self.check_cancelled()?;
-        let coroq = kind == Kind::Play && crate::coroq::selected(&config);
-        let mut first = if coroq {
-            crate::coroq::play(&config)?
+        let build = (kind == Kind::Play).then(|| Build::selected(&config, vendor)).flatten();
+        let mut first = if let Some(build) = build {
+            build.play(&config)?
         } else {
             planned(&ctx, &config, &root, kind, false)?
         };
@@ -260,7 +261,7 @@ impl Runner {
         };
         let base = base.to_owned();
         let custom_env = config::custom_env(&config.launch.custom_env).unwrap_or_default();
-        if !coroq && !custom_env.is_empty() {
+        if build.is_none() && !custom_env.is_empty() {
             let list: Vec<_> = custom_env.iter().map(|(name, value)| format!("{name}={value}")).collect();
             output.note(format!("Environment variables from Settings → Advanced: {}", list.join("; ")));
         }
@@ -268,8 +269,8 @@ impl Runner {
             let (_, value) = custom_env.iter().find(|(name, _)| name == gpu_details::SWITCH)?;
             Some(value.into())
         });
-        if coroq {
-            output.history.lock().unwrap().adjusted(attempt, "played with Coroq");
+        if let Some(build) = build {
+            output.history.lock().unwrap().adjusted(attempt, build.played());
         } else if gpu_details::apply(&mut first, kind, &config.launch, &base, user_details.as_deref()) {
             output.note("Light GPU crash details are on for this run (LARP_D3D12_DRED=hw) because an earlier one ended in a graphics failure. You can turn this off in Settings → Advanced.");
             output
@@ -307,8 +308,8 @@ impl Runner {
             for line in crate::diagnostics::startup_memory_lines(&hardware) {
                 output.note(line);
             }
-            let result = if coroq {
-                runner.run_coroq(first, &config, &mut output)
+            let result = if let Some(build) = build {
+                runner.run_build(build, first, &config, &mut output)
             } else {
                 runner.run(&ctx, first, &config, &root, nvidia, &mut output)
             };
@@ -324,7 +325,7 @@ impl Runner {
             output.status.cancelled =
                 cancelled && result.as_ref().err().is_none_or(|e| e.is::<Cancelled>());
             if kind == Kind::Play
-                && !coroq
+                && build.is_none()
                 && !output.status.cancelled
                 && result.as_ref().is_ok_and(|report| report.exit.success())
             {
@@ -382,13 +383,11 @@ impl Runner {
                     Ok(report) if kind == Kind::Profile && report.exit.code() == Some(3) => {
                         "NVIDIA shader profile needs no changes".into()
                     }
-                    Ok(report) if coroq => {
-                        output.status.failed = true;
-                        crate::coroq::exit_message(report.exit.code())
-                    }
                     Ok(report) => {
                         output.status.failed = true;
-                        if kind == Kind::Profile && report.exit.code() == Some(2) {
+                        if let Some(build) = build {
+                            build.exit_message(report.exit.code())
+                        } else if kind == Kind::Profile && report.exit.code() == Some(2) {
                             "NVIDIA shader profile requires administrator rights".into()
                         } else {
                             let (message, hardware_hint, startup_error, mut crash) =
@@ -439,16 +438,16 @@ impl Runner {
         Ok(())
     }
 
-    /// Coroq starts again after a restart from its F10 menu.
-    fn run_coroq(&self, first: Command, config: &Config, output: &mut Output) -> Result<RunReport> {
+    /// The other builds start again after a restart from their F10 menu.
+    fn run_build(&self, build: Build, first: Command, config: &Config, output: &mut Output) -> Result<RunReport> {
         let mut next = first;
         loop {
             let report = self.execute(next, output, config.launch.auto_minimize)?;
-            if report.exit.code() != Some(crate::coroq::RESTART) {
+            if report.exit.code() != Some(builds::RESTART) {
                 return Ok(report);
             }
             self.check_cancelled()?;
-            next = crate::coroq::play(config)?;
+            next = build.play(config)?;
         }
     }
 

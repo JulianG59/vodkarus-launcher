@@ -1,6 +1,6 @@
 import { graphicsPresets, matchesPreset } from './graphics-presets'
 import { gameFileWarning, graphicsSummary, playHeading } from './pages/play'
-import { coroqActivity, coroqDownloadLabel, coroqMissing, coroqSelected } from './coroq'
+import { buildActivity, buildDownloadLabel, buildTitle, missingBuild, otherBuild } from './builds'
 import { icons, pathsReady } from './controls'
 import { firstRunPlayHint, firstRunReady } from './pages/first-run'
 import { listSeparator, t } from './i18n'
@@ -40,7 +40,7 @@ function actionbar(): string {
         <button type="button" data-process="shaders" id="prepare-only">${icons.shaders}${tx('Prepare shaders only')}</button>
         <button type="button" data-jump-settings="game">${icons.settings}${tx('Launch options')}</button>
         <button type="button" data-tab="Mods">${icons.mods}${tx('Mods')}</button>
-        <button type="button" data-action="coroq-remove" id="coroq-remove" hidden>${icons.close}${tx('Remove Coroq')}</button>
+        <button type="button" data-action="remove-build" id="remove-build" hidden>${icons.close}<span></span></button>
       </div>
     </div>
   </footer>`
@@ -61,6 +61,8 @@ function home(): string {
       <div class="home-build" id="home-build" role="group" aria-label="${tx('Game build')}" hidden>
         <button type="button" data-action="build-vodkarus">Vodkarus</button>
         <button type="button" data-action="build-coroq">Coroq</button>
+        <button type="button" data-action="build-bogdy">Victory Bogdy</button>
+        <button type="button" data-action="build-bogdy-original">Victory Original</button>
       </div>
       <div class="launch-group">
         <button type="button" class="btn primary btn-launch" id="home-launch" data-action="topbar-launch" disabled></button>
@@ -110,7 +112,8 @@ function statusText(): [string, string] {
   if (!firstRunReady()) return [firstRunPlayHint(), '']
   const warning = gameFileWarning()
   if (warning) return [warning, [t('System'), t('Health')].join(' → ')]
-  if (coroqSelected()) return [coroqMissing() ? t('Not downloaded') : t('Ready to play'), 'Coroq ' + state.coroq!.version]
+  const other = otherBuild()
+  if (other) return [missingBuild() ? t('Not downloaded') : t('Ready to play'), buildTitle(other)]
   const preset = graphicsPresets().find(matchesPreset)
   return [t('Ready to play'), [preset ? t(preset.label) : t('Custom'), graphicsSummary()].join(listSeparator())]
 }
@@ -123,8 +126,8 @@ function activityText(): string {
     const start = state.telemetry.startedAt
     return t('Running · {0}', start ? formatDuration(Date.now() - start) : '00:00')
   }
-  const coroq = coroqActivity()
-  if (coroq) return coroq
+  const download = buildActivity()
+  if (download) return download
   if (state.runtimeAuto?.canceling) return t('Canceling…')
   if (state.runtimeBusy || state.runtimeAuto?.active) {
     const progress = state.runtimeProgress
@@ -176,11 +179,11 @@ function updateActionbar(): void {
   const joining = state.starting && !!state.runtimeAuto?.active && !state.runtimeAuto.canceling
   const blocked = state.editingProfile || state.stopping || (!joining && (state.starting || state.runtimeBusy)) ||
     state.updateInstalling || !!state.setupBusy || !!state.benchmarkActive
-  const missing = !active && coroqMissing()
-  const label = missing ? coroqDownloadLabel() : active
+  const missing = active ? undefined : missingBuild()
+  const label = missing ? buildDownloadLabel(missing) : active
     ? state.stopping ? (playing ? t('Stopping…') : t('Canceling…')) : playing ? t('Stop game') : t('Cancel')
     : joining ? t('Play now') : state.starting ? t('Starting…') : t('Play')
-  main.innerHTML = `${active || (missing && state.coroqProgress) ? icons.stop : missing ? icons.download : icons.play}<span>${esc(label)}</span>`
+  main.innerHTML = `${active || (missing && state.buildDownload) ? icons.stop : missing ? icons.download : icons.play}<span>${esc(label)}</span>`
   main.classList.toggle('is-running', active)
   main.disabled = !!state.stopping || (active ? !!state.starting : !!blocked || !firstRunReady())
   main.title = !active && !firstRunReady() ? firstRunPlayHint() : ''
@@ -192,12 +195,12 @@ function updateActionbar(): void {
   if (active) el('launch-menu')?.hidePopover()
   const now = el('launch-now')
   // Preparing shaders fills the cache of Vodkarus only.
-  const coroq = coroqSelected()
+  const other = !!otherBuild()
   for (const id of ['prepare-play', 'prepare-only']) {
     const item = el(id)
-    if (item) item.hidden = coroq
+    if (item) item.hidden = other
   }
-  if (now) now.textContent = missing ? label : joining ? t('Play now') : coroq || shadersReady() ? t('Play') : t('Play now (may stutter)')
+  if (now) now.textContent = missing ? label : joining ? t('Play now') : other || shadersReady() ? t('Play') : t('Play now (may stutter)')
   el<HTMLButtonElement>('prepare-play')!.disabled = !!state.runtimeBusy || !!state.runtimeAuto?.active || blocked || active || !firstRunReady() || !pathsReady('shaders', state.pathStates)
   el('shader-progress')!.hidden = !preparing
   el('play-after-label')!.hidden = !preparing

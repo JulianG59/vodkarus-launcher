@@ -134,7 +134,7 @@ export function renderModBrowser(browser: ModBrowser | undefined, view: ModView,
     ${browser.offline ? `<p class="callout">${esc(t('The mod list is unreachable. This is the last known one.'))}</p>` : ''}
     <div id="modb-results">${renderModResults(browser, view, busy, failures)}</div>
     <footer class="modb-foot">
-      <p>${esc(t('Vodkarus and Coroq load the same mods.'))} ${esc(t('Mods are made by other people and run with full access to your PC. Only install what you trust.'))}</p>
+      <p>${esc(t('All builds load the same mods.'))} ${esc(t('Mods are made by other people and run with full access to your PC. Only install what you trust.'))}</p>
       <p>${esc(t('List: portwatch-vi.xyz. Files come from each author’s GitHub release.'))}</p>
       <button type="button" class="btn sm" id="modb-refresh" data-action="modb-refresh" ${busy ? 'disabled' : ''}>${esc(t('Reload the list'))}</button>
     </footer>`
