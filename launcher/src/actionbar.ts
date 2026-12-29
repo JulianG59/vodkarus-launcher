@@ -64,6 +64,7 @@ function home(): string {
         <button type="button" data-action="build-coroq">Coroq</button>
         <button type="button" data-action="build-bogdy">Victory Bogdy</button>
         <button type="button" data-action="build-bogdy-original">Victory Original</button>
+        <button type="button" data-action="build-tequila">Tequila</button>
       </div>
       <div class="launch-group">
         <button type="button" class="btn primary btn-launch" id="home-launch" data-action="topbar-launch" disabled></button>

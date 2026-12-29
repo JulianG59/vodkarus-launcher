@@ -19,7 +19,7 @@ export function missingBuild(): BuildStatus | undefined {
 }
 
 export function buildTitle(build: BuildStatus): string {
-  return build.name + ' ' + build.version
+  return (build.name + ' ' + build.version).trimEnd()
 }
 
 export function buildActivity(): string {

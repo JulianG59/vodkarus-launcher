@@ -831,6 +831,7 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
     case 'build-coroq':
     case 'build-bogdy':
     case 'build-bogdy-original':
+    case 'build-tequila':
       await chooseBuild(name.slice('build-'.length))
       break
     case 'remove-build':

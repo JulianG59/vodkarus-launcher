@@ -223,7 +223,8 @@ export function updateHomeFacts(): void {
     [t('Settings'), t('In its own menu')],
     [t('Saves'), t('Shared with Vodkarus')],
     [t('Mods'), t('Shared with Vodkarus')],
-    [t('Icarus trainer'), t('Shared with Vodkarus')],
+    // The others have a trainer or panel of their own.
+    ...(['coroq', 'bogdy'].includes(other.id) ? [[t('Icarus trainer'), t('Shared with Vodkarus')] as [string, string]] : []),
   ] : [
     [t('Graphics'), [profile, upscaling].join(listSeparator())],
     [t('Display'), [output, ...(settingValue('hdr') === 'on' ? ['HDR'] : [])].join(listSeparator())],

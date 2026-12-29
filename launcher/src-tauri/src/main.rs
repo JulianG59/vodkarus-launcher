@@ -26,6 +26,7 @@ mod runtimes;
 mod save_import;
 mod settings;
 mod shortcut;
+mod tequila;
 mod updater;
 mod window_state;
 

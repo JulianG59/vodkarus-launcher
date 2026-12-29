@@ -130,7 +130,7 @@ export interface Config {
   rainFixDefaultV090: boolean
   rememberWindowState: boolean
   paths: Paths
-  /** What Play starts: 'vodkarus', 'coroq', 'bogdy' or 'bogdy-original'. */
+  /** What Play starts: 'vodkarus', 'coroq', 'bogdy', 'bogdy-original' or 'tequila'. */
   build: string
   launch: LaunchOptions
   activeProfile: string

@@ -10,6 +10,7 @@ Vodkarus is based on **[Vodka Continued](https://git.gtahub.st/ClemEsBot1/vodka-
 - Built-in single-player trainer with mouse, keyboard and controller support
 - Discord button and optional Rich Presence
 - [Coroq](https://git.gtahub.st/InternalEXE/coroq) and [Victory Bogdy](https://git.victorybogdy.com/victory-bogdy/victory-bogdy) as further builds to play with, downloaded only if you choose them
+- [Tequila](https://github.com/recompdev/tequila) can be started as well, if you have installed it
 - Executables renamed to `vodkarus.exe` and `vodkarus-launcher.exe`, with updates from this repository
 
 ## Install
@@ -38,6 +39,16 @@ Choose it above **Play** in the launcher. The launcher then downloads two files 
 - Saves, mods and the Icarus trainer are shared with Vodkarus, as in Coroq. The saves you made in its own launcher stay there and are not changed.
 - **Insert** opens the trainer, so the advanced panel of Victory Bogdy needs another key. You can choose one in its F10 menu.
 - **Victory Original** appears as well if you have installed it with its own launcher. It is that installation with its language, graphics and memory settings, with only the saves and mods of Vodkarus added. There is no Icarus trainer, so Insert opens its own panel.
+
+## Playing with Tequila
+
+**[Tequila](https://github.com/recompdev/tequila)** by recompdev is a separate project under the GPL-3.0-or-later. It is not made or supported by Vodkarus, and Vodkarus is not made or supported by Tequila. The launcher does not download it: the choice appears above **Play** if Tequila is in `%LOCALAPPDATA%\tequila-n`, where its installer puts it.
+
+- Your installation starts in place, with the version (native or classic), graphics settings and shaders it already has. Vodkarus never changes or removes it.
+- Saves and mods are shared with Vodkarus. The saves are backed up before each start, and you can restore them under **Saves**. The saves you made in Tequila itself stay there and are not changed.
+- Mods in Tequila's own `mods` folder load too. A mod that is in both loads once.
+- VISE runs once. If Tequila has its own, that one runs with the plugins beside it. Otherwise it is the one beside `vodkarus.exe`.
+- There is no Icarus trainer in Tequila, which has its own.
 
 ## Mods
 

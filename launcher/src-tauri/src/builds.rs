@@ -2,9 +2,9 @@
 //! with its own settings, shader cache and logs. The saves, the mods and the
 //! Icarus trainer are shared with Vodkarus.
 //!
-//! What they have in common is here. The files of each build are in coroq.rs
-//! and bogdy.rs. Both come from the same source, so they take the same
-//! switches under another prefix.
+//! What they have in common is here. The files of each build are in coroq.rs,
+//! bogdy.rs and tequila.rs. The first two come from the same source, so they
+//! take the same switches under another prefix.
 use std::{
     fs,
     io::Read,
@@ -23,6 +23,7 @@ use crate::{
     config::{Config, GAME_EXE},
     coroq, reply, runtimes,
     save_import::TITLE,
+    tequila,
 };
 
 /// More than twice what a build unpacks to today.
@@ -39,10 +40,12 @@ pub(crate) enum Build {
     Bogdy,
     /// The player's own Victory Bogdy, only with the saves and the mods of Vodkarus.
     Original,
+    /// The player's own Tequila, with the saves and the mods of Vodkarus.
+    Tequila,
 }
 
 impl Build {
-    const ALL: [Self; 3] = [Self::Coroq, Self::Bogdy, Self::Original];
+    const ALL: [Self; 4] = [Self::Coroq, Self::Bogdy, Self::Original, Self::Tequila];
 
     /// As stored in the settings and sent by the interface.
     fn id(self) -> &'static str {
@@ -50,6 +53,7 @@ impl Build {
             Self::Coroq => "coroq",
             Self::Bogdy => "bogdy",
             Self::Original => "bogdy-original",
+            Self::Tequila => "tequila",
         }
     }
 
@@ -58,6 +62,7 @@ impl Build {
         match self {
             Self::Coroq => "coroq",
             Self::Bogdy | Self::Original => "bogdy",
+            Self::Tequila => "tequila",
         }
     }
 
@@ -66,6 +71,7 @@ impl Build {
             Self::Coroq => "Coroq",
             Self::Bogdy => "Victory Bogdy",
             Self::Original => "Victory Original",
+            Self::Tequila => "Tequila",
         }
     }
 
@@ -73,6 +79,7 @@ impl Build {
         match self {
             Self::Coroq => "InternalEXE",
             Self::Bogdy | Self::Original => "ByBogdy",
+            Self::Tequila => "recompdev",
         }
     }
 
@@ -82,6 +89,7 @@ impl Build {
             Self::Coroq => "played with Coroq",
             Self::Bogdy => "played with Victory Bogdy",
             Self::Original => "played with Victory Original",
+            Self::Tequila => "played with Tequila",
         }
     }
 
@@ -98,6 +106,7 @@ impl Build {
                 Self::Original => {
                     vendor == Some(NVIDIA) && bogdy::Home::new().is_ok_and(|home| home.found().external)
                 }
+                Self::Tequila => tequila::Home::new().is_ok_and(|home| home.found().installed),
             }
     }
 
@@ -112,6 +121,7 @@ impl Build {
             Self::Coroq => coroq::Home::new()?.command(config),
             Self::Bogdy => bogdy::Home::new()?.command(config),
             Self::Original => bogdy::Home::new()?.original(config),
+            Self::Tequila => tequila::Home::new()?.command(config),
         }
     }
 
@@ -119,7 +129,13 @@ impl Build {
         let code = code.map_or_else(|| "unknown".into(), |code| {
             if code < 0 { format!("0x{code:08X}") } else { code.to_string() }
         });
-        let log = home(self.folder()).map(|home| home.join("logs").join("engine.log").display().to_string()).unwrap_or_default();
+        let log = home(self.folder())
+            .map(|home| match self {
+                Self::Tequila => home.join("data").join(TITLE).join("logs"),
+                _ => home.join("logs").join("engine.log"),
+            })
+            .map(|log| log.display().to_string())
+            .unwrap_or_default();
         format!("{} closed with an error (code {code}). Details: {log}", self.name())
     }
 
@@ -127,6 +143,7 @@ impl Build {
         let found = match self {
             Self::Coroq => coroq::Home::new().map(|home| home.found()),
             Self::Bogdy | Self::Original => bogdy::Home::new().map(|home| home.found()),
+            Self::Tequila => tequila::Home::new().map(|home| home.found()),
         };
         let available = found.is_ok() && self.runs_on(vendor);
         Status { id: self.id(), name: self.name(), author: self.author(), available, found: found.unwrap_or_default() }
@@ -136,6 +153,7 @@ impl Build {
         match self {
             Self::Coroq => coroq::Home::new()?.install(fetch),
             Self::Bogdy | Self::Original => bogdy::Home::new()?.install(fetch),
+            Self::Tequila => anyhow::bail!("Tequila is not installed"),
         }
     }
 }
@@ -184,7 +202,7 @@ struct Progress {
 /// Points `link` at the real saves folder. Only ever replaces a link or an
 /// empty folder, never a folder that holds something.
 #[cfg(windows)]
-fn link_saves(link: &Path, saves: &Path) -> Result<()> {
+pub(crate) fn link_saves(link: &Path, saves: &Path) -> Result<()> {
     fs::create_dir_all(saves)?;
     fs::create_dir_all(link.parent().context("Missing data folder")?)?;
     if same_file::is_same_file(link, saves).unwrap_or(false) {
@@ -199,7 +217,7 @@ fn link_saves(link: &Path, saves: &Path) -> Result<()> {
 }
 
 #[cfg(not(windows))]
-fn link_saves(_: &Path, _: &Path) -> Result<()> {
+pub(crate) fn link_saves(_: &Path, _: &Path) -> Result<()> {
     Ok(())
 }
 
@@ -224,6 +242,38 @@ fn place_menyoo(home: &Path, root: &Path, extra_mods: Option<&Path>) -> Result<O
         return Ok(None);
     }
     crate::mods::menyoo_beside(root).map(|(_, bytes)| place(home, NAME, &bytes)).transpose()
+}
+
+/// What the trainer's DLL needs to load the mods from the Vodkarus folder.
+/// Written to `home` with its files; `extra_mods` names the switch for the
+/// second mods folder. None in builds without the DLL.
+pub(crate) fn share_mods(
+    game: &mut Command,
+    home: &Path,
+    host: &Path,
+    extra_mods: &str,
+    config: &Config,
+) -> Result<Option<PathBuf>> {
+    if HOST.is_empty() {
+        return Ok(None);
+    }
+    let root = config.paths.larp_exe.parent().context("Missing Vodkarus folder")?;
+    let host = place(host, "vodkarus_host.dll", HOST)?;
+    game.env("VODKARUS_HOME", root);
+    // The same switches as for Vodkarus itself (process/environment.rs).
+    if config.launch.disable_native_mods {
+        game.env("LARP_NO_MODS", "1");
+    } else {
+        let extra = crate::mods::extra_dir(config).ok().flatten();
+        if let Some(menyoo) = place_menyoo(home, root, extra.as_deref())? {
+            // It keeps its settings where it is installed.
+            game.env("VODKARUS_MENYOO", menyoo).env("MENYOO_DX12_DIR", root.join("menyooStuff"));
+        }
+        if let Some(dir) = extra {
+            game.env(extra_mods, dir);
+        }
+    }
+    Ok(Some(host))
 }
 
 /// An engine and the folders it works with.
@@ -291,22 +341,8 @@ impl Engine<'_> {
         if config.language != "auto" {
             game.env(name("LANGUAGE"), &config.language);
         }
-        if !HOST.is_empty() {
-            let root = config.paths.larp_exe.parent().context("Missing Vodkarus folder")?;
-            game.env(name("LOAD_DLLS"), place(self.home, "vodkarus_host.dll", HOST)?).env("VODKARUS_HOME", root);
-            // The same switches as for Vodkarus itself (process/environment.rs).
-            if config.launch.disable_native_mods {
-                game.env("LARP_NO_MODS", "1");
-            } else {
-                let extra = crate::mods::extra_dir(config).ok().flatten();
-                if let Some(menyoo) = place_menyoo(self.home, root, extra.as_deref())? {
-                    // It keeps its settings where it is installed.
-                    game.env("VODKARUS_MENYOO", menyoo).env("MENYOO_DX12_DIR", root.join("menyooStuff"));
-                }
-                if let Some(dir) = extra {
-                    game.env("LARP_MODS_DIR", dir);
-                }
-            }
+        if let Some(host) = share_mods(&mut game, self.home, self.home, "LARP_MODS_DIR", config)? {
+            game.env(name("LOAD_DLLS"), host);
         }
         Ok(game)
     }

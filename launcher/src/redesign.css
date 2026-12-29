@@ -1981,6 +1981,11 @@
 
 /* --------------------------------------------------------- small windows */
 @media (max-width: 1000px) {
+  .home-build button {
+    padding: 0 10px;
+    font-size: 13px;
+    white-space: nowrap;
+  }
   .tab-track {
     gap: 20px;
   }

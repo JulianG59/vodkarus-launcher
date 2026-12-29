@@ -243,6 +243,18 @@ fn audio_defaults_fill_only_unset_fields() {
     );
 }
 
+/// The add-ons the player owns, as `LARP_OWNED` names them.
+pub(crate) fn owned(launch: &config::LaunchOptions) -> Option<String> {
+    let owned: Vec<_> = [
+        (launch.ultimate_edition, "9PN4LLBR8RCH"),
+        (launch.vice_city_pack, "9PLVSSH8849X"),
+    ]
+    .into_iter()
+    .filter_map(|(owned, id)| owned.then_some(id))
+    .collect();
+    (!owned.is_empty()).then(|| owned.join(","))
+}
+
 fn build_for_adapter(
     ctx: &LaunchContext,
     config: &Config,
@@ -510,15 +522,8 @@ fn build_for_adapter(
     if launch.dlss_preset != DEFAULT {
         child.env("LARP_DLSS_PRESET", &launch.dlss_preset);
     }
-    let owned = [
-        (launch.ultimate_edition, "9PN4LLBR8RCH"),
-        (launch.vice_city_pack, "9PLVSSH8849X"),
-    ]
-    .into_iter()
-    .filter_map(|(owned, id)| owned.then_some(id))
-    .collect::<Vec<_>>();
-    if !owned.is_empty() {
-        child.env("LARP_OWNED", owned.join(","));
+    if let Some(owned) = owned(launch) {
+        child.env("LARP_OWNED", owned);
     }
 
     if launch.subrender_workers == 0 {

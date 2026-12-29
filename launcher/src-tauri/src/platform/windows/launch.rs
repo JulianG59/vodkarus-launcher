@@ -64,6 +64,8 @@ pub(crate) struct RunningChild {
     stop_deadline: Option<Instant>,
     /// The native renderer: the child only starts the game, which is a process of its own.
     native: bool,
+    /// Tequila: as with the native renderer, or the game itself.
+    tequila: bool,
 }
 impl RunningChild {
     pub(crate) fn spawn(
@@ -73,7 +75,8 @@ impl RunningChild {
         use anyhow::Context;
         let program = std::path::PathBuf::from(cmd.get_program());
         let native = program.file_name() == Some(OsStr::new(crate::process::NATIVE_EXE));
-        let starting = if crate::builds::is_engine(&program) {
+        let tequila = program.file_name() == Some(OsStr::new(crate::tequila::ENGINE));
+        let starting = if tequila || crate::builds::is_engine(&program) {
             "Starting the engine of the chosen build"
         } else if native {
             "Starting vodka-native.exe"
@@ -85,6 +88,7 @@ impl RunningChild {
             program,
             stop_deadline: None,
             native,
+            tequila,
         })
     }
     pub(crate) fn poll(&mut self, cancel: bool) -> Result<Option<std::process::ExitStatus>> {
@@ -94,14 +98,20 @@ impl RunningChild {
         }
         // The open child handle keeps this PID from being recycled.
         let pid = self.child.id();
-        if self.stop_deadline.is_none() && crate::builds::signal_quit(&self.program, pid) {
+        let close_all = || {
+            let closed: Vec<_> = descendants(pid).into_iter().map(|pid| request_close(pid, true)).collect();
+            closed.contains(&true)
+        };
+        if self.stop_deadline.is_none()
+            && (crate::builds::signal_quit(&self.program, pid)
+                || self.tequila && (close_all() || request_close(pid, false)))
+        {
             self.stop_deadline = Some(Instant::now() + BUILD_GRACE);
         }
         if force_stop(&mut self.stop_deadline, Instant::now(), || {
             if self.native {
                 // Without a window it is still preparing, which can stop at any time.
-                let closed: Vec<_> = descendants(pid).into_iter().map(|pid| request_close(pid, true)).collect();
-                closed.contains(&true)
+                close_all()
             } else {
                 request_close(pid, false)
             }
@@ -313,6 +323,7 @@ mod stop_tests {
             program: "ping.exe".into(),
             stop_deadline: None,
             native: false,
+            tequila: false,
         }
     }
 

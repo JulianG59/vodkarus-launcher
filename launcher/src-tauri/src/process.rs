@@ -33,6 +33,7 @@ use crate::platform::LaunchContext;
 pub(crate) use environment::dry_check;
 pub(crate) use environment::is_managed_larp_env;
 pub(crate) use environment::LAUNCH_RT;
+pub(crate) use environment::owned;
 use environment::*;
 mod evidence;
 use evidence::*;

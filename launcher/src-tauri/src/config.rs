@@ -370,7 +370,7 @@ pub struct Config {
     #[cfg(target_os = "linux")]
     pub(crate) linux: crate::platform::Options,
     pub paths: Paths,
-    /// What Play starts: "coroq", "bogdy", "bogdy-original", or Vodkarus for anything else.
+    /// What Play starts: "coroq", "bogdy", "bogdy-original", "tequila", or Vodkarus for anything else.
     pub build: String,
     pub launch: LaunchOptions,
     // Missing on disk means a pre-0.9.0 save, even though new configs start migrated.

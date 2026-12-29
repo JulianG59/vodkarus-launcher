@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.7.0 - Play your installed Tequila from Vodkarus
+
+Keep your shader cache: the Vodkarus shaders are unchanged.
+
+- Added **Tequila** (by recompdev) above Play, if you have installed it. Your installation starts in place, with the version, graphics settings and prepared shaders it already has.
+- It uses your Vodkarus saves and mods, in its native version too. The saves are backed up before each start. Saves you made in Tequila itself stay where they are.
+- If Tequila has its own VISE, that one runs with its own plugins, and the VISE plugins of Vodkarus stay off there. Mods and Menyoo are shared either way.
+- The Icarus trainer does not run in Tequila, which has its own.
+
 ## 1.6.0 - Based on Vodka Continued 1.1.3, and Victory Bogdy as a third build
 
 Now based on **Vodka Continued 1.1.3** (before: 1.1.0 Beta 1).

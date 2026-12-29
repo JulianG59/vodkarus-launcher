@@ -1,6 +1,6 @@
 # The other builds
 
-`launcher/src-tauri/src/builds.rs` holds what Coroq and Victory Bogdy have in common: they come from the same source and take the same switches as `COROQ_*` and `BOGDY_*`. `apps/vodkarus-host` is loaded by both as a script hook (`COROQ_LOAD_DLLS`, `BOGDY_LOAD_DLLS`). It loads VISE and the mods from the Vodkarus folder and starts the trainer. The launcher carries this DLL and writes it before each start.
+`launcher/src-tauri/src/builds.rs` holds what Coroq and Victory Bogdy have in common (Tequila is different, see below): they come from the same source and take the same switches as `COROQ_*` and `BOGDY_*`. `apps/vodkarus-host` is loaded by both as a script hook (`COROQ_LOAD_DLLS`, `BOGDY_LOAD_DLLS`). It loads VISE and the mods from the Vodkarus folder and starts the trainer. The launcher carries this DLL and writes it before each start.
 
 Menyoo is usually `dxgi.dll` or `version.dll` beside `vodkarus.exe`, where an engine in another folder never finds it. The launcher recognizes it by its `MenyooDX12ProxyMarker` export and writes a copy named `MenyooDX12.dll` into the folder of the build (`VODKARUS_MENYOO`). Under that name it hooks into the running game instead of standing in for a Windows DLL. `MENYOO_DX12_DIR` keeps its settings in the original `menyooStuff`. It redirects `GetAsyncKeyState` as well, so `engine_input.rs` takes that import back.
 
@@ -14,6 +14,17 @@ The official engine runs unchanged (`bogdy.rs`). Some things follow from that:
 - **A new version** needs new values for `VERSION`, `DOWNLOAD_SIZE` and `PARTS` in `bogdy.rs`. They come from the release's `.sha256` list. Check the switches against `Product.Configure` in its launcher.
 
 Its NOTICE grants no right to its names or logo, so the launcher names it only to say what it starts.
+
+## Tequila
+
+An installed Tequila starts in place (`tequila.rs`): `tequila.exe run <title> --execute`, with `LARP_*` variables and with what `tequila.json` says about the version and the resolution. Nothing is written into its folder.
+
+- **Saves:** its data folder is one of ours (`%LOCALAPPDATA%\Vodkarus\tequila\data`), in which `saves` is a link to the saves of Vodkarus. Its `settings.ini` is copied there once. The cache folder stays the one of the installation, so no shaders are prepared again.
+- **Mods:** Tequila has no script hook, but reads one more mods folder (`LARP_MODS_DIR`). That folder holds only `vodkarus_host.dll`, which loads the mods of Vodkarus from `DllMain` (`VODKARUS_ATTACH=1`). That keeps every mod in its own folder, beside its files.
+- **The native version is a larger program.** It is the title converted, with 24 KB added at its end for the import table. VISE before 1.2 and some of its plugins compare the size in the header with the original, and Tequila shows the original size only while its mods load. `hand_over_image` shows it until VISE has found the title, then the real one while VISE prepares (it needs the import table), then the original one for the plugins.
+- **It passes itself off as the outer `tequila.exe`** while it loads mods: `current_exe` is wrong there, `QueryFullProcessImageNameW` is right.
+- **Two VISE cannot run together.** Tequila starts one beside its `tequila.exe` before all mods, so ours stays out then.
+- **Stopping:** the game is a child of the outer `tequila.exe`. Closing its window lets it save, ending the outer program ends both.
 
 ## Coroq
 

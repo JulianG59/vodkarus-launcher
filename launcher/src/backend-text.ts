@@ -6,7 +6,7 @@ const formattedMessages: readonly [RegExp, string][] = [
   [/^The native renderer is missing next to vodkarus\.exe\./, 'The native renderer is missing next to vodkarus.exe. Extract the complete vodka-win64.zip again or choose Normal under Settings → Graphics → Renderer.'],
   [/^Your saves could not be backed up, so the native renderer was not started\./, 'Your saves could not be backed up, so the native renderer was not started. Free up space on their drive or choose Normal under Settings → Graphics → Renderer.'],
   [/^Vodkarus could not resolve the import (\S+) \(0xC0000409\)\. See launcher\.log for details\.$/, 'Vodkarus could not resolve the import {0} (0xC0000409). See launcher.log for details.'],
-  [/^(Coroq|Victory Bogdy|Victory Original) closed with an error \(code (\S+)\)\. Details: (.*)$/, '{0} closed with an error (code {1}). Details: {2}'],
+  [/^(Coroq|Victory Bogdy|Victory Original|Tequila) closed with an error \(code (\S+)\)\. Details: (.*)$/, '{0} closed with an error (code {1}). Details: {2}'],
   [/^(Coroq|Victory Bogdy|Victory Original) is not downloaded yet\. Open Vodkarus and download it first\.$/, '{0} is not downloaded yet. Open Vodkarus and download it first.'],
   [/^Stop the game before removing (Coroq|Victory Bogdy|Victory Original)$/, 'Stop the game before removing {0}'],
   [/^containers\s+scanning for shaders \(files scanned: (\d+), unique shaders: (\d+), processed: (\d+)\)$/i, '{0} files scanned · {1} shaders found · {2} processed'],
